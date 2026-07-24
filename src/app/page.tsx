@@ -1,5 +1,9 @@
 import { redirect } from "next/navigation";
+
+import { GsiMap } from "../components/map/gsi-map";
 import { requireCurrentSession } from "../lib/auth/session";
+
+import styles from "./page.module.css";
 
 export default async function HomePage() {
   const session = await requireCurrentSession();
@@ -9,22 +13,44 @@ export default async function HomePage() {
   }
 
   return (
-    <main>
-      <h1>ZT Bus Location</h1>
+    <main className={styles.page}>
+      <header className={styles.header}>
+        <div className={styles.titleArea}>
+          <h1 className={styles.title}>
+            ZT Bus Location
+          </h1>
 
-      <p>
-        ログイン中：{session.user.displayName}
-      </p>
+          <p className={styles.subtitle}>
+            バス推定位置表示
+          </p>
+        </div>
 
-      <p>
-        権限：{session.user.role}
-      </p>
+        <div className={styles.accountArea}>
+          <div className={styles.userInformation}>
+            <span>{session.user.displayName}</span>
 
-      <p>認証済みマップ画面の準備が完了しました。</p>
+            <span className={styles.roleBadge}>
+              {session.user.role}
+            </span>
+          </div>
 
-      <form action="/api/auth/logout" method="post">
-        <button type="submit">ログアウト</button>
-      </form>
+          <form action="/api/auth/logout" method="post">
+            <button
+              type="submit"
+              className={styles.logoutButton}
+            >
+              ログアウト
+            </button>
+          </form>
+        </div>
+      </header>
+
+      <section
+        className={styles.mapArea}
+        aria-label="バス位置地図"
+      >
+        <GsiMap />
+      </section>
     </main>
   );
 }
