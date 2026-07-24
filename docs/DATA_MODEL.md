@@ -14,6 +14,7 @@
 
 ```text
 User 1 ── * Submission * ── 1 OperationFragment
+  ├── * Session
   └── * AuditLog
 
 ServiceCalendar 1 ── * CalendarRule
@@ -40,9 +41,15 @@ OperationFragment * ── * FragmentRelation
 | `role` | Yes | `ADMIN` / `MEMBER` |
 | `display_name` | Yes | 表示名 |
 | `is_active` | Yes | ログイン可否 |
+| `must_change_password` | Yes | 初回ログイン等でのパスワード変更要否 |
+| `created_at`, `updated_at` | Yes | 作成・更新日時 |
 | `last_login_at` | No | 最終ログイン日時 |
 
 `login_id` は正規化後に一意とし、平文パスワードは保存しない。
+
+### Session
+
+`id`、`user_id`、`token_hash`、`expires_at`、`created_at`、`last_used_at`、`revoked_at` を持つ。セッショントークン自体は保存せずハッシュのみを保持し、失効時は物理削除せず `revoked_at` を記録する。User の物理削除を前提としたカスケード削除は行わない。
 
 ## 4. 停留所・経路
 
@@ -202,7 +209,7 @@ PENDING ── approve ──> APPROVED
 
 ### AuditLog
 
-`id`、`occurred_at`、`actor_user_id`、`action`、`target_type`、`target_id`、秘密情報を除外した `before_data` / `after_data`、`reason`、`request_id` を持つ。
+今回の認証基盤では `id`、`created_at`、nullable な `user_id`、`action`、`entity_type`、nullable な `entity_id`、秘密情報を除外した nullable な `before_data` / `after_data` を実装する。将来の業務機能実装時に `reason`、`request_id` 等の拡張を検討する。
 
 - 通常の更新処理から変更・削除できない追記型とする。
 - パスワードハッシュ、トークン、Cookie 等を含めない。

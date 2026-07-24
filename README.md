@@ -4,7 +4,7 @@
 
 ## 現在の状態
 
-現在は要件定義・データ設計の段階です。アプリケーション本体、フレームワーク、データベース、地図サービスはまだ初期化・実装していません。
+Next.js の仮トップページと、PostgreSQL・Prisma ORM 6 による認証用データベース基盤を実装済みです。ログイン画面、ログイン API、地図および運行関連機能はまだ実装していません。
 
 ## 主な機能要件
 
@@ -26,6 +26,23 @@
 - [概念データモデル](docs/DATA_MODEL.md)
 - [開発エージェント向け規則](AGENTS.md)
 
+## ローカルデータベース
+
+1. `.env.example` を `.env` にコピーし、開発環境専用の値を設定します。
+2. `docker compose up -d` で PostgreSQL を起動します。
+3. `npm run db:generate` で Prisma Client を生成します。
+4. `npm run db:migrate` でマイグレーションを適用します。
+5. `INITIAL_ADMIN_ID` と `INITIAL_ADMIN_PASSWORD` を設定した上で `npm run db:seed` を実行します。
+
+初期管理者のパスワードは Argon2id でハッシュ化され、初回ログイン時の変更が必要な状態で保存されます。seed は同じログイン ID が存在する場合には何も変更しません。秘密情報を含む `.env` と `.env.local` は Git 管理対象外です。
+
+### データベース用コマンド
+
+- `npm run db:generate`: Prisma Client の生成
+- `npm run db:migrate`: 開発用マイグレーションの作成・適用
+- `npm run db:seed`: 初期管理者の作成
+- `npm run db:studio`: Prisma Studio の起動
+
 ## 開発を始める前に
 
-実装技術の選定と初期化は、要件および概念データモデルのレビュー後に行います。開発時は `AGENTS.md` の型安全、入力検証、認証・認可、テスト、秘密情報管理の規則に従ってください。
+開発時は `AGENTS.md` の型安全、入力検証、認証・認可、テスト、秘密情報管理の規則に従ってください。
