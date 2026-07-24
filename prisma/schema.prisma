@@ -12,19 +12,31 @@ enum Role {
   MEMBER
 }
 
+enum RoutePointKind {
+  STOP
+  WAYPOINT
+  SHAPE
+}
+
 model User {
-  id                 String     @id @default(cuid())
-  loginId            String     @unique @map("login_id")
-  displayName        String     @map("display_name")
-  passwordHash       String     @map("password_hash")
+  id                 String    @id @default(cuid())
+  loginId            String    @unique @map("login_id")
+  displayName        String    @map("display_name")
+  passwordHash       String    @map("password_hash")
   role               Role
-  isActive           Boolean    @default(true) @map("is_active")
-  mustChangePassword Boolean    @default(true) @map("must_change_password")
-  createdAt          DateTime   @default(now()) @map("created_at")
-  updatedAt          DateTime   @updatedAt @map("updated_at")
-  lastLoginAt        DateTime?  @map("last_login_at")
-  sessions           Session[]
-  auditLogs          AuditLog[]
+  isActive           Boolean   @default(true) @map("is_active")
+  mustChangePassword Boolean   @default(true) @map("must_change_password")
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
+  lastLoginAt        DateTime? @map("last_login_at")
+
+  sessions  Session[]
+  auditLogs AuditLog[]
+
+  stopsCreated  Stop[]  @relation("StopCreatedBy")
+  stopsUpdated  Stop[]  @relation("StopUpdatedBy")
+  routesCreated Route[] @relation("RouteCreatedBy")
+  routesUpdated Route[] @relation("RouteUpdatedBy")
 
   @@map("users")
 }
@@ -37,7 +49,8 @@ model Session {
   createdAt  DateTime  @default(now()) @map("created_at")
   lastUsedAt DateTime  @default(now()) @map("last_used_at")
   revokedAt  DateTime? @map("revoked_at")
-  user       User      @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Cascade)
 
   @@index([userId])
   @@index([expiresAt])
@@ -53,9 +66,73 @@ model AuditLog {
   beforeData Json?    @map("before_data")
   afterData  Json?    @map("after_data")
   createdAt  DateTime @default(now()) @map("created_at")
-  user       User?    @relation(fields: [userId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull, onUpdate: Cascade)
 
   @@index([userId])
   @@index([entityType, entityId, createdAt])
   @@map("audit_logs")
+}
+
+model Stop {
+  id          String    @id @default(cuid())
+  name        String
+  latitude    Decimal   @db.Decimal(9, 7)
+  longitude   Decimal   @db.Decimal(10, 7)
+  isActive    Boolean   @default(true) @map("is_active")
+  archivedAt  DateTime? @map("archived_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+  createdById String    @map("created_by_id")
+  updatedById String    @map("updated_by_id")
+
+  createdBy User @relation("StopCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  updatedBy User @relation("StopUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Cascade)
+
+  routePoints RoutePoint[]
+
+  @@index([name])
+  @@index([isActive, archivedAt])
+  @@map("stops")
+}
+
+model Route {
+  id          String    @id @default(cuid())
+  name        String
+  version     Int       @default(1)
+  isActive    Boolean   @default(true) @map("is_active")
+  archivedAt  DateTime? @map("archived_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+  createdById String    @map("created_by_id")
+  updatedById String    @map("updated_by_id")
+
+  createdBy User @relation("RouteCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  updatedBy User @relation("RouteUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Cascade)
+
+  points RoutePoint[]
+
+  @@unique([name, version])
+  @@index([isActive, archivedAt])
+  @@map("routes")
+}
+
+model RoutePoint {
+  id        String         @id @default(cuid())
+  routeId   String         @map("route_id")
+  sequence  Int
+  latitude  Decimal        @db.Decimal(9, 7)
+  longitude Decimal        @db.Decimal(10, 7)
+  stopId    String?        @map("stop_id")
+  pointKind RoutePointKind @map("point_kind")
+  createdAt DateTime       @default(now()) @map("created_at")
+  updatedAt DateTime       @updatedAt @map("updated_at")
+
+  route Route @relation(fields: [routeId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  stop  Stop? @relation(fields: [stopId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+
+  @@unique([routeId, sequence])
+  @@index([stopId])
+  @@index([routeId, pointKind])
+  @@map("route_points")
 }
