@@ -38,6 +38,9 @@ model User {
   routesCreated Route[] @relation("RouteCreatedBy")
   routesUpdated Route[] @relation("RouteUpdatedBy")
 
+  routeSegmentsCreated RouteSegment[] @relation("RouteSegmentCreatedBy")
+  routeSegmentsUpdated RouteSegment[] @relation("RouteSegmentUpdatedBy")
+
   @@map("users")
 }
 
@@ -89,7 +92,8 @@ model Stop {
   createdBy User @relation("StopCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Cascade)
   updatedBy User @relation("StopUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Cascade)
 
-  routePoints RoutePoint[]
+  routePoints        RoutePoint[]
+  routeSegmentPoints RouteSegmentPoint[]
 
   @@index([name])
   @@index([isActive, archivedAt])
@@ -110,7 +114,8 @@ model Route {
   createdBy User @relation("RouteCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Cascade)
   updatedBy User @relation("RouteUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Cascade)
 
-  points RoutePoint[]
+  points      RoutePoint[]
+  segmentUses RouteSegmentUse[]
 
   @@unique([name, version])
   @@index([isActive, archivedAt])
@@ -135,4 +140,63 @@ model RoutePoint {
   @@index([stopId])
   @@index([routeId, pointKind])
   @@map("route_points")
+}
+
+model RouteSegment {
+  id          String    @id @default(cuid())
+  name        String
+  version     Int       @default(1)
+  isActive    Boolean   @default(true) @map("is_active")
+  archivedAt  DateTime? @map("archived_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+  createdById String    @map("created_by_id")
+  updatedById String    @map("updated_by_id")
+
+  createdBy User @relation("RouteSegmentCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  updatedBy User @relation("RouteSegmentUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Cascade)
+
+  points RouteSegmentPoint[]
+  uses   RouteSegmentUse[]
+
+  @@unique([name, version])
+  @@index([name])
+  @@index([isActive, archivedAt])
+  @@map("route_segments")
+}
+
+model RouteSegmentPoint {
+  id             String         @id @default(cuid())
+  routeSegmentId String         @map("route_segment_id")
+  sequence       Int
+  latitude       Decimal        @db.Decimal(9, 7)
+  longitude      Decimal        @db.Decimal(10, 7)
+  stopId         String?        @map("stop_id")
+  pointKind      RoutePointKind @map("point_kind")
+  createdAt      DateTime       @default(now()) @map("created_at")
+  updatedAt      DateTime       @updatedAt @map("updated_at")
+
+  routeSegment RouteSegment @relation(fields: [routeSegmentId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  stop         Stop?        @relation(fields: [stopId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+
+  @@unique([routeSegmentId, sequence])
+  @@index([stopId])
+  @@index([routeSegmentId, pointKind])
+  @@map("route_segment_points")
+}
+
+model RouteSegmentUse {
+  id             String   @id @default(cuid())
+  routeId        String   @map("route_id")
+  routeSegmentId String   @map("route_segment_id")
+  sequence       Int
+  isReversed     Boolean  @default(false) @map("is_reversed")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  route        Route        @relation(fields: [routeId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  routeSegment RouteSegment @relation(fields: [routeSegmentId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+
+  @@unique([routeId, sequence])
+  @@index([routeSegmentId])
+  @@map("route_segment_uses")
 }
