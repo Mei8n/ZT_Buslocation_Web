@@ -79,11 +79,108 @@
   cursor: wait;
   opacity: 0.55;
 }
+.routePanel {
+  position: absolute;
+  z-index: 2;
+  top: 64px;
+  left: 12px;
+
+  min-width: 220px;
+  padding: 10px;
+
+  border: 1px solid rgb(0 0 0 / 14%);
+  border-radius: 8px;
+
+  background: rgb(255 255 255 / 94%);
+  box-shadow: 0 2px 10px rgb(0 0 0 / 16%);
+  backdrop-filter: blur(6px);
+}
+
+.routeControlRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.routeToggle {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+
+  color: #30363b;
+  font-size: 0.85rem;
+  font-weight: 700;
+
+  cursor: pointer;
+}
+
+.routeToggle input {
+  width: 17px;
+  height: 17px;
+  margin: 0;
+
+  accent-color: #235a8a;
+}
+
+.fitRouteButton {
+  min-height: 32px;
+  padding: 5px 10px;
+
+  border: 1px solid #b9c1c7;
+  border-radius: 6px;
+
+  color: #28333b;
+  background: #ffffff;
+
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+
+  cursor: pointer;
+}
+
+.fitRouteButton:hover:not(:disabled) {
+  background: #edf1f4;
+}
+
+.fitRouteButton:focus-visible {
+  outline: 3px solid rgb(35 90 138 / 35%);
+  outline-offset: 1px;
+}
+
+.fitRouteButton:disabled,
+.routeToggle:has(input:disabled) {
+  cursor: wait;
+  opacity: 0.55;
+}
+
+.routeStatus,
+.routeError {
+  margin: 7px 0 0;
+  font-size: 0.75rem;
+  line-height: 1.4;
+}
+
+.routeStatus {
+  color: #66727b;
+}
+
+.routeError {
+  color: #a12323;
+  font-weight: 600;
+}
 
 @media (max-width: 640px) {
   .baseMapSwitcher {
     top: 8px;
     left: 8px;
+  }
+
+  .routePanel {
+    top: 58px;
+    left: 8px;
+    min-width: 200px;
   }
 
   .switcherLabel {
