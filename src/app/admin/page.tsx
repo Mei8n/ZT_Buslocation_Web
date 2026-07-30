@@ -42,6 +42,18 @@ const adminMenus = [
       "完成経路の登録",
     ],
   },
+  {
+    href: "/admin/service-calendars",
+    number: "04",
+    title: "運行日カレンダー",
+    description:
+      "曜日ごとの基本ダイヤと、祝日・年末年始・臨時運行などの日付別例外を管理します。",
+    features: [
+      "平日・土曜・日祝の基本規則",
+      "日付別ダイヤ区分の上書き",
+      "指定日の運行区分判定",
+    ],
+  },
 ] as const;
 
 export default async function AdminPage() {
@@ -86,10 +98,10 @@ export default async function AdminPage() {
             <p className={styles.sectionLabel}>
               MASTER DATA
             </p>
-            <h2>経路マスター</h2>
+            <h2>基礎マスターと運行日</h2>
             <p>
-              停留所を登録し、経路断片を作成してから、
-              断片を接続して完成経路を作成します。
+              停留所と経路を整備し、便・時刻表から参照する
+              運行日区分を設定します。
             </p>
           </div>
 
@@ -111,6 +123,13 @@ export default async function AdminPage() {
             <li>
               <span>3</span>
               完成経路を作成
+            </li>
+            <li aria-hidden="true" className={styles.arrow}>
+              →
+            </li>
+            <li>
+              <span>4</span>
+              運行日を設定
             </li>
           </ol>
         </section>
@@ -151,8 +170,8 @@ export default async function AdminPage() {
           <div>
             <h2>管理機能の追加方針</h2>
             <p>
-              便・時刻表、運行日、車両、運用、投稿承認などの
-              管理機能も、実装後にこの画面へ順次追加します。
+              便・時刻表、車両、運用、投稿承認などの管理機能も、
+              実装後にこの画面へ順次追加します。
             </p>
           </div>
         </section>
