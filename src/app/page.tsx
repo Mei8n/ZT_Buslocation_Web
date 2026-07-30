@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { redirect } from "next/navigation";
 
 import { GsiMap } from "../components/map/gsi-map";
@@ -26,6 +27,15 @@ export default async function HomePage() {
         </div>
 
         <div className={styles.accountArea}>
+          {session.user.role === "ADMIN" && (
+            <Link
+              href="/admin"
+              className={styles.adminButton}
+            >
+              管理画面
+            </Link>
+          )}
+
           <div className={styles.userInformation}>
             <span>{session.user.displayName}</span>
 
