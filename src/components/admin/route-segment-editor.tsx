@@ -850,6 +850,9 @@ export function RouteSegmentEditor({
           <span className={styles.userName}>
             {displayName}
           </span>
+          <Link href="/admin" className={styles.secondaryButton}>
+            管理画面へ戻る
+          </Link>
           <Link href="/" className={styles.secondaryButton}>
             地図へ戻る
           </Link>

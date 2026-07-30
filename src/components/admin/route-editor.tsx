@@ -94,6 +94,28 @@ type RouteSummary = {
   updatedAt: string;
 };
 
+type RouteDetail = {
+  id: string;
+  name: string;
+  version: number;
+  sourceMode: SourceMode;
+  points: RouteSegmentPoint[];
+  segmentUses: Array<{
+    id: string;
+    sequence: number;
+    routeSegmentId: string;
+    isReversed: boolean;
+    routeSegment: {
+      id: string;
+      name: string;
+      version: number;
+      isActive: boolean;
+      archivedAt: string | null;
+      points: RouteSegmentPoint[];
+    };
+  }>;
+};
+
 type JunctionState = {
   kind: "connected" | "disconnected" | "conflicting";
   message: string;
@@ -390,10 +412,22 @@ export function RouteEditor({
   const [routeQuery, setRouteQuery] = useState("");
   const [isRoutesLoading, setIsRoutesLoading] =
     useState(true);
+  const [activeRouteId, setActiveRouteId] =
+    useState<string | null>(null);
+  const [isReadOnlyDetail, setIsReadOnlyDetail] =
+    useState(false);
+  const [fixedPreview, setFixedPreview] =
+    useState<RoutePreview | null>(null);
+  const [loadingRouteId, setLoadingRouteId] =
+    useState<string | null>(null);
+  const [archivingRouteId, setArchivingRouteId] =
+    useState<string | null>(null);
 
   const [isSaving, setIsSaving] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const displayedPreview = preview ?? fixedPreview;
 
   const junctions = useMemo<JunctionState[]>(() => {
     const states: JunctionState[] = [];
@@ -716,14 +750,15 @@ export function RouteEditor({
     routeSource?.setData({
       type: "FeatureCollection",
       features:
-        preview && preview.points.length >= 2
+        displayedPreview &&
+        displayedPreview.points.length >= 2
           ? [
               {
                 type: "Feature",
                 properties: {},
                 geometry: {
                   type: "LineString",
-                  coordinates: preview.points.map(
+                  coordinates: displayedPreview.points.map(
                     (point) => [
                       point.longitude,
                       point.latitude,
@@ -767,7 +802,7 @@ export function RouteEditor({
 
     pointSource?.setData({
       type: "FeatureCollection",
-      features: (preview?.points ?? []).map(
+      features: (displayedPreview?.points ?? []).map(
         (point) => ({
           type: "Feature" as const,
           id: point.sequence,
@@ -821,8 +856,8 @@ export function RouteEditor({
     });
   }, [
     isMapLoaded,
+    displayedPreview,
     junctions,
-    preview,
     segmentUses,
     selectedUseId,
   ]);
@@ -883,6 +918,168 @@ export function RouteEditor({
     }
   }
 
+  async function loadRouteDetail(
+    summary: RouteSummary,
+  ): Promise<void> {
+    setLoadingRouteId(summary.id);
+    setError(null);
+    setNotice(null);
+
+    try {
+      const response = await fetch(
+        `/api/admin/routes/${encodeURIComponent(summary.id)}`,
+        {
+          cache: "no-store",
+        },
+      );
+      const body = (await response.json()) as
+        | { route: RouteDetail }
+        | { error?: string };
+
+      if (!response.ok || !("route" in body)) {
+        throw new Error(
+          errorMessage(
+            body,
+            "経路を取得できませんでした",
+          ),
+        );
+      }
+
+      const detail = body.route;
+
+      previewRequestRef.current += 1;
+      setIsPreviewLoading(false);
+      setActiveRouteId(detail.id);
+      setName(detail.name);
+      setVersion(String(detail.version));
+      setSelectedUseId(null);
+      setPreview(null);
+      setPreviewError(null);
+
+      if (detail.sourceMode === "POINTS") {
+        setIsReadOnlyDetail(true);
+        setSegmentUses([]);
+        setFixedPreview({
+          points: detail.points.map((point) => ({
+            sequence: point.sequence,
+            pointKind: point.pointKind,
+            latitude: point.latitude,
+            longitude: point.longitude,
+            stopId: point.stopId,
+          })),
+          segmentUses: [],
+          pointCount: detail.points.length,
+          stopPointCount: detail.points.filter(
+            (point) => point.pointKind === "STOP",
+          ).length,
+        });
+        setNotice(
+          `直接入力経路「${detail.name}」の詳細を表示しています`,
+        );
+      } else {
+        const uses = [...detail.segmentUses]
+          .sort(
+            (left, right) =>
+              left.sequence - right.sequence,
+          )
+          .map((segmentUse) => ({
+            localId: newLocalId(),
+            routeSegmentId:
+              segmentUse.routeSegmentId,
+            name: segmentUse.routeSegment.name,
+            version:
+              segmentUse.routeSegment.version,
+            isReversed:
+              segmentUse.isReversed,
+            points: segmentUse.routeSegment.points,
+          }));
+
+        setIsReadOnlyDetail(false);
+        setFixedPreview(null);
+        setSegmentUses(uses);
+        setSelectedUseId(
+          uses[0]?.localId ?? null,
+        );
+        setNotice(
+          `経路「${detail.name}」を編集中です`,
+        );
+      }
+
+      window.scrollTo({
+        top: 0,
+        behavior: "smooth",
+      });
+    } catch (loadError) {
+      setError(
+        loadError instanceof Error
+          ? loadError.message
+          : "経路を取得できませんでした",
+      );
+    } finally {
+      setLoadingRouteId(null);
+    }
+  }
+
+  async function archiveRoute(
+    summary: RouteSummary,
+  ): Promise<void> {
+    const confirmed = window.confirm(
+      `経路「${summary.name}」をアーカイブしますか？`,
+    );
+
+    if (!confirmed) {
+      return;
+    }
+
+    setArchivingRouteId(summary.id);
+    setError(null);
+    setNotice(null);
+
+    try {
+      const response = await fetch(
+        `/api/admin/routes/${encodeURIComponent(summary.id)}`,
+        {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            action: "archive",
+          }),
+        },
+      );
+      const body = (await response.json()) as {
+        error?: string;
+      };
+
+      if (!response.ok) {
+        throw new Error(
+          errorMessage(
+            body,
+            "経路をアーカイブできませんでした",
+          ),
+        );
+      }
+
+      if (activeRouteId === summary.id) {
+        clearEditor();
+      }
+
+      setNotice(
+        `経路「${summary.name}」をアーカイブしました`,
+      );
+      await loadRoutes();
+    } catch (archiveError) {
+      setError(
+        archiveError instanceof Error
+          ? archiveError.message
+          : "経路をアーカイブできませんでした",
+      );
+    } finally {
+      setArchivingRouteId(null);
+    }
+  }
+
   function reverseSegment(localId: string): void {
     setSegmentUses((current) =>
       current.map((segmentUse) =>
@@ -935,6 +1132,10 @@ export function RouteEditor({
 
   function clearEditor(): void {
     previewRequestRef.current += 1;
+    setIsPreviewLoading(false);
+    setActiveRouteId(null);
+    setIsReadOnlyDetail(false);
+    setFixedPreview(null);
     setName("");
     setVersion("1");
     setSegmentUses([]);
@@ -948,7 +1149,7 @@ export function RouteEditor({
   function fitRoute(): void {
     const map = mapRef.current;
     const points =
-      preview?.points ??
+      displayedPreview?.points ??
       segmentUses.flatMap((segmentUse) =>
         orderedPoints(segmentUse),
       );
@@ -1029,9 +1230,11 @@ export function RouteEditor({
 
     try {
       const response = await fetch(
-        "/api/admin/routes",
+        activeRouteId
+          ? `/api/admin/routes/${encodeURIComponent(activeRouteId)}`
+          : "/api/admin/routes",
         {
-          method: "POST",
+          method: activeRouteId ? "PATCH" : "POST",
           headers: {
             "Content-Type": "application/json",
           },
@@ -1066,9 +1269,16 @@ export function RouteEditor({
         );
       }
 
+      previewRequestRef.current += 1;
+      setIsPreviewLoading(false);
       setNotice(
-        `経路「${normalizedName}」を登録しました`,
+        activeRouteId
+          ? `経路「${normalizedName}」を更新しました`
+          : `経路「${normalizedName}」を登録しました`,
       );
+      setActiveRouteId(null);
+      setIsReadOnlyDetail(false);
+      setFixedPreview(null);
       setName("");
       setVersion("1");
       setSegmentUses([]);
@@ -1093,7 +1303,8 @@ export function RouteEditor({
     !isPreviewLoading &&
     segmentUses.length > 0 &&
     preview !== null &&
-    previewError === null;
+    previewError === null &&
+    !isReadOnlyDetail;
 
   return (
     <main className={styles.page}>
@@ -1112,10 +1323,10 @@ export function RouteEditor({
             {displayName}
           </span>
           <Link
-            href="/admin/route-segments"
+            href="/admin"
             className={styles.secondaryButton}
           >
-            経路断片管理
+            管理画面へ戻る
           </Link>
           <Link
             href="/"
@@ -1152,9 +1363,25 @@ export function RouteEditor({
                 className={styles.textButton}
                 onClick={clearEditor}
               >
-                入力をクリア
+                {activeRouteId
+                  ? "表示を終了"
+                  : "入力をクリア"}
               </button>
             </div>
+
+            {activeRouteId && (
+              <div
+                className={
+                  isReadOnlyDetail
+                    ? styles.readOnlyNotice
+                    : styles.editorModeNotice
+                }
+              >
+                {isReadOnlyDetail
+                  ? "直接入力方式のため詳細表示のみです"
+                  : "登録済み経路を編集中です"}
+              </div>
+            )}
 
             <label className={styles.field}>
               <span>経路名</span>
@@ -1164,6 +1391,7 @@ export function RouteEditor({
                   setName(event.target.value)
                 }
                 maxLength={200}
+                disabled={isReadOnlyDetail}
                 placeholder="例：駅前―市役所―車庫"
               />
             </label>
@@ -1175,6 +1403,7 @@ export function RouteEditor({
                 min={1}
                 step={1}
                 value={version}
+                disabled={isReadOnlyDetail}
                 onChange={(event) =>
                   setVersion(event.target.value)
                 }
@@ -1231,7 +1460,8 @@ export function RouteEditor({
                         void addSegment(segment)
                       }
                       disabled={
-                        loadingSegmentId !== null
+                        loadingSegmentId !== null ||
+                        isReadOnlyDetail
                       }
                     >
                       {loadingSegmentId === segment.id
@@ -1296,10 +1526,11 @@ export function RouteEditor({
               <span className={styles.invalidStatus}>
                 {previewError}
               </span>
-            ) : preview ? (
+            ) : displayedPreview ? (
               <span className={styles.validStatus}>
-                接続正常・{preview.pointCount}点・
-                停留所{preview.stopPointCount}点
+                {isReadOnlyDetail ? "詳細表示" : "接続正常"}・
+                {displayedPreview.pointCount}点・
+                停留所{displayedPreview.stopPointCount}点
               </span>
             ) : (
               <span>
@@ -1324,7 +1555,9 @@ export function RouteEditor({
             <div className={styles.useList}>
               {segmentUses.length === 0 ? (
                 <p className={styles.emptyState}>
-                  経路断片を追加してください
+                  {isReadOnlyDetail
+                    ? "直接入力経路の点列は地図上で確認できます"
+                    : "経路断片を追加してください"}
                 </p>
               ) : (
                 segmentUses.map(
@@ -1389,6 +1622,7 @@ export function RouteEditor({
                         <div className={styles.useActions}>
                           <button
                             type="button"
+                            disabled={isReadOnlyDetail}
                             onClick={(event) => {
                               event.stopPropagation();
                               reverseSegment(
@@ -1401,7 +1635,10 @@ export function RouteEditor({
                           <button
                             type="button"
                             aria-label="一つ上へ"
-                            disabled={index === 0}
+                            disabled={
+                              isReadOnlyDetail ||
+                              index === 0
+                            }
                             onClick={(event) => {
                               event.stopPropagation();
                               moveSegment(index, -1);
@@ -1413,8 +1650,9 @@ export function RouteEditor({
                             type="button"
                             aria-label="一つ下へ"
                             disabled={
+                              isReadOnlyDetail ||
                               index ===
-                              segmentUses.length - 1
+                                segmentUses.length - 1
                             }
                             onClick={(event) => {
                               event.stopPropagation();
@@ -1426,6 +1664,7 @@ export function RouteEditor({
                           <button
                             type="button"
                             aria-label="削除"
+                            disabled={isReadOnlyDetail}
                             className={styles.deleteButton}
                             onClick={(event) => {
                               event.stopPropagation();
@@ -1451,8 +1690,14 @@ export function RouteEditor({
               onClick={() => void saveRoute()}
             >
               {isSaving
-                ? "登録しています…"
-                : "完成経路を登録"}
+                ? activeRouteId
+                  ? "更新しています…"
+                  : "登録しています…"
+                : activeRouteId
+                  ? isReadOnlyDetail
+                    ? "直接入力経路は編集できません"
+                    : "完成経路を更新"
+                  : "完成経路を登録"}
             </button>
           </section>
         </aside>
@@ -1486,16 +1731,17 @@ export function RouteEditor({
                 <th>点数</th>
                 <th>停留所</th>
                 <th>更新日時</th>
+                <th>操作</th>
               </tr>
             </thead>
             <tbody>
               {isRoutesLoading ? (
                 <tr>
-                  <td colSpan={7}>読み込み中…</td>
+                  <td colSpan={8}>読み込み中…</td>
                 </tr>
               ) : routes.length === 0 ? (
                 <tr>
-                  <td colSpan={7}>
+                  <td colSpan={8}>
                     該当する経路がありません
                   </td>
                 </tr>
@@ -1515,6 +1761,43 @@ export function RouteEditor({
                     <td>{route.pointCount}</td>
                     <td>{route.stopPointCount}</td>
                     <td>{formatDate(route.updatedAt)}</td>
+                    <td>
+                      <div className={styles.tableActions}>
+                        <button
+                          type="button"
+                          className={styles.actionButton}
+                          disabled={
+                            loadingRouteId !== null ||
+                            archivingRouteId !== null
+                          }
+                          onClick={() =>
+                            void loadRouteDetail(route)
+                          }
+                        >
+                          {loadingRouteId === route.id
+                            ? "読込中"
+                            : route.sourceMode ===
+                                "SEGMENTS"
+                              ? "編集"
+                              : "詳細"}
+                        </button>
+                        <button
+                          type="button"
+                          className={styles.archiveButton}
+                          disabled={
+                            loadingRouteId !== null ||
+                            archivingRouteId !== null
+                          }
+                          onClick={() =>
+                            void archiveRoute(route)
+                          }
+                        >
+                          {archivingRouteId === route.id
+                            ? "処理中"
+                            : "アーカイブ"}
+                        </button>
+                      </div>
+                    </td>
                   </tr>
                 ))
               )}
