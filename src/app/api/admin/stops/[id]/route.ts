@@ -44,6 +44,10 @@ function serializeStop(stop: {
   archivedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
+  _count?: {
+    routePoints: number;
+    routeSegmentPoints: number;
+  };
 }) {
   return {
     id: stop.id,
@@ -54,6 +58,12 @@ function serializeStop(stop: {
     archivedAt: stop.archivedAt?.toISOString() ?? null,
     createdAt: stop.createdAt.toISOString(),
     updatedAt: stop.updatedAt.toISOString(),
+    routePointCount: stop._count?.routePoints ?? 0,
+    routeSegmentPointCount:
+      stop._count?.routeSegmentPoints ?? 0,
+    useCount:
+      (stop._count?.routePoints ?? 0) +
+      (stop._count?.routeSegmentPoints ?? 0),
   };
 }
 
@@ -82,6 +92,12 @@ export async function GET(
       archivedAt: true,
       createdAt: true,
       updatedAt: true,
+      _count: {
+        select: {
+          routePoints: true,
+          routeSegmentPoints: true,
+        },
+      },
     },
   });
 
@@ -250,6 +266,68 @@ export async function PATCH(
     requestedIsActive = body.isActive;
   }
 
+  const currentStopForProtection =
+    await db.stop.findUnique({
+      where: {
+        id,
+      },
+      select: {
+        latitude: true,
+        longitude: true,
+        isActive: true,
+        _count: {
+          select: {
+            routePoints: true,
+            routeSegmentPoints: true,
+          },
+        },
+      },
+    });
+
+  if (!currentStopForProtection) {
+    return NextResponse.json(
+      { error: "停留所が見つかりません" },
+      { status: 404 },
+    );
+  }
+
+  const currentLatitude = Number(
+    currentStopForProtection.latitude.toString(),
+  );
+  const currentLongitude = Number(
+    currentStopForProtection.longitude.toString(),
+  );
+  const routePointCount =
+    currentStopForProtection._count.routePoints;
+  const routeSegmentPointCount =
+    currentStopForProtection._count.routeSegmentPoints;
+  const useCount =
+    routePointCount + routeSegmentPointCount;
+  const changesCoordinates =
+    (requestedLatitude !== null &&
+      requestedLatitude !== currentLatitude) ||
+    (requestedLongitude !== null &&
+      requestedLongitude !== currentLongitude);
+  const archivesStop =
+    requestedIsActive === false &&
+    currentStopForProtection.isActive;
+
+  if (
+    useCount > 0 &&
+    (changesCoordinates || archivesStop)
+  ) {
+    return NextResponse.json(
+      {
+        error:
+          "使用中の停留所は座標変更またはアーカイブできません。参照している経路点を先に整理してください。",
+        routePointCount,
+        routeSegmentPointCount,
+        useCount,
+      },
+      { status: 409 },
+    );
+  }
+
   const result = await db.$transaction(
     async (transaction) => {
       const currentStop =
@@ -299,9 +377,12 @@ export async function PATCH(
       await transaction.auditLog.create({
         data: {
           userId: auth.session.user.id,
-          action: nextIsActive
-            ? "STOP_UPDATED"
-            : "STOP_ARCHIVED",
+          action:
+            !currentStop.isActive && nextIsActive
+              ? "STOP_RESTORED"
+              : nextIsActive
+                ? "STOP_UPDATED"
+                : "STOP_ARCHIVED",
           entityType: "Stop",
           entityId: updatedStop.id,
           beforeData: {

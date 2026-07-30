@@ -7,8 +7,20 @@ import styles from "./page.module.css";
 
 const adminMenus = [
   {
-    href: "/admin/route-segments",
+    href: "/admin/stops",
     number: "01",
+    title: "停留所管理",
+    description:
+      "停留所名と緯度・経度を地図上で登録し、経路マスターから参照する停留所情報を管理します。",
+    features: [
+      "停留所の新規登録",
+      "名称・座標の編集",
+      "使用状況に応じた保護",
+    ],
+  },
+  {
+    href: "/admin/route-segments",
+    number: "02",
     title: "経路断片管理",
     description:
       "停留所、経由点、道路形状点を配置し、複数の経路で再利用できる経路断片を登録・編集します。",
@@ -20,7 +32,7 @@ const adminMenus = [
   },
   {
     href: "/admin/routes",
-    number: "02",
+    number: "03",
     title: "完成経路管理",
     description:
       "登録済みの経路断片を順方向または逆方向で接続し、便や運用で使用する完成経路を作成します。",
@@ -76,21 +88,28 @@ export default async function AdminPage() {
             </p>
             <h2>経路マスター</h2>
             <p>
-              まず経路断片を登録し、その断片を接続して
-              完成経路を作成します。
+              停留所を登録し、経路断片を作成してから、
+              断片を接続して完成経路を作成します。
             </p>
           </div>
 
           <ol className={styles.flow}>
             <li>
               <span>1</span>
-              経路断片を作成
+              停留所を登録
             </li>
             <li aria-hidden="true" className={styles.arrow}>
               →
             </li>
             <li>
               <span>2</span>
+              経路断片を作成
+            </li>
+            <li aria-hidden="true" className={styles.arrow}>
+              →
+            </li>
+            <li>
+              <span>3</span>
               完成経路を作成
             </li>
           </ol>
@@ -132,9 +151,8 @@ export default async function AdminPage() {
           <div>
             <h2>管理機能の追加方針</h2>
             <p>
-              停留所、便・時刻表、運行日、車両、運用、
-              投稿承認などの管理機能も、実装後にこの画面へ
-              順次追加します。
+              便・時刻表、運行日、車両、運用、投稿承認などの
+              管理機能も、実装後にこの画面へ順次追加します。
             </p>
           </div>
         </section>
