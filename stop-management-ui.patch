@@ -1,0 +1,1649 @@
+diff --git a/src/app/admin/page.tsx b/src/app/admin/page.tsx
+index 512edc723d7036f78317bc9f7d121dbd4df94170..005e3fadd782951be1ffe677e57c0e27b1878003 100644
+--- a/src/app/admin/page.tsx
++++ b/src/app/admin/page.tsx
+@@ -7,8 +7,20 @@ import styles from "./page.module.css";
+ 
+ const adminMenus = [
+   {
+-    href: "/admin/route-segments",
++    href: "/admin/stops",
+     number: "01",
++    title: "停留所管理",
++    description:
++      "停留所名と緯度・経度を地図上で登録し、経路マスターから参照する停留所情報を管理します。",
++    features: [
++      "停留所の新規登録",
++      "名称・座標の編集",
++      "使用状況に応じた保護",
++    ],
++  },
++  {
++    href: "/admin/route-segments",
++    number: "02",
+     title: "経路断片管理",
+     description:
+       "停留所、経由点、道路形状点を配置し、複数の経路で再利用できる経路断片を登録・編集します。",
+@@ -20,7 +32,7 @@ const adminMenus = [
+   },
+   {
+     href: "/admin/routes",
+-    number: "02",
++    number: "03",
+     title: "完成経路管理",
+     description:
+       "登録済みの経路断片を順方向または逆方向で接続し、便や運用で使用する完成経路を作成します。",
+@@ -76,21 +88,28 @@ export default async function AdminPage() {
+             </p>
+             <h2>経路マスター</h2>
+             <p>
+-              まず経路断片を登録し、その断片を接続して
+-              完成経路を作成します。
++              停留所を登録し、経路断片を作成してから、
++              断片を接続して完成経路を作成します。
+             </p>
+           </div>
+ 
+           <ol className={styles.flow}>
+             <li>
+               <span>1</span>
+-              経路断片を作成
++              停留所を登録
+             </li>
+             <li aria-hidden="true" className={styles.arrow}>
+               →
+             </li>
+             <li>
+               <span>2</span>
++              経路断片を作成
++            </li>
++            <li aria-hidden="true" className={styles.arrow}>
++              →
++            </li>
++            <li>
++              <span>3</span>
+               完成経路を作成
+             </li>
+           </ol>
+@@ -132,9 +151,8 @@ export default async function AdminPage() {
+           <div>
+             <h2>管理機能の追加方針</h2>
+             <p>
+-              停留所、便・時刻表、運行日、車両、運用、
+-              投稿承認などの管理機能も、実装後にこの画面へ
+-              順次追加します。
++              便・時刻表、運行日、車両、運用、投稿承認などの
++              管理機能も、実装後にこの画面へ順次追加します。
+             </p>
+           </div>
+         </section>
+diff --git a/src/app/admin/stops/page.tsx b/src/app/admin/stops/page.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..04be71fbc63cfac20d25c90ad5eb2c8dc5e08fec
+--- /dev/null
++++ b/src/app/admin/stops/page.tsx
+@@ -0,0 +1,18 @@
++import { redirect } from "next/navigation";
++
++import { StopEditor } from "../../../components/admin/stop-editor";
++import { requireCurrentSession } from "../../../lib/auth/session";
++
++export default async function StopAdminPage() {
++  const session = await requireCurrentSession();
++
++  if (session.user.mustChangePassword) {
++    redirect("/change-password");
++  }
++
++  if (session.user.role !== "ADMIN") {
++    redirect("/");
++  }
++
++  return <StopEditor displayName={session.user.displayName} />;
++}
+diff --git a/src/app/api/admin/stops/[id]/route.ts b/src/app/api/admin/stops/[id]/route.ts
+index 7879d49f30910888f08bf893c4d15cb4c638a567..4fb1f083ca799aa5497763ddc58e31aca6e16499 100644
+--- a/src/app/api/admin/stops/[id]/route.ts
++++ b/src/app/api/admin/stops/[id]/route.ts
+@@ -44,6 +44,10 @@ function serializeStop(stop: {
+   archivedAt: Date | null;
+   createdAt: Date;
+   updatedAt: Date;
++  _count?: {
++    routePoints: number;
++    routeSegmentPoints: number;
++  };
+ }) {
+   return {
+     id: stop.id,
+@@ -54,6 +58,12 @@ function serializeStop(stop: {
+     archivedAt: stop.archivedAt?.toISOString() ?? null,
+     createdAt: stop.createdAt.toISOString(),
+     updatedAt: stop.updatedAt.toISOString(),
++    routePointCount: stop._count?.routePoints ?? 0,
++    routeSegmentPointCount:
++      stop._count?.routeSegmentPoints ?? 0,
++    useCount:
++      (stop._count?.routePoints ?? 0) +
++      (stop._count?.routeSegmentPoints ?? 0),
+   };
+ }
+ 
+@@ -82,6 +92,12 @@ export async function GET(
+       archivedAt: true,
+       createdAt: true,
+       updatedAt: true,
++      _count: {
++        select: {
++          routePoints: true,
++          routeSegmentPoints: true,
++        },
++      },
+     },
+   });
+ 
+@@ -250,6 +266,68 @@ export async function PATCH(
+     requestedIsActive = body.isActive;
+   }
+ 
++  const currentStopForProtection =
++    await db.stop.findUnique({
++      where: {
++        id,
++      },
++      select: {
++        latitude: true,
++        longitude: true,
++        isActive: true,
++        _count: {
++          select: {
++            routePoints: true,
++            routeSegmentPoints: true,
++          },
++        },
++      },
++    });
++
++  if (!currentStopForProtection) {
++    return NextResponse.json(
++      { error: "停留所が見つかりません" },
++      { status: 404 },
++    );
++  }
++
++  const currentLatitude = Number(
++    currentStopForProtection.latitude.toString(),
++  );
++  const currentLongitude = Number(
++    currentStopForProtection.longitude.toString(),
++  );
++  const routePointCount =
++    currentStopForProtection._count.routePoints;
++  const routeSegmentPointCount =
++    currentStopForProtection._count.routeSegmentPoints;
++  const useCount =
++    routePointCount + routeSegmentPointCount;
++  const changesCoordinates =
++    (requestedLatitude !== null &&
++      requestedLatitude !== currentLatitude) ||
++    (requestedLongitude !== null &&
++      requestedLongitude !== currentLongitude);
++  const archivesStop =
++    requestedIsActive === false &&
++    currentStopForProtection.isActive;
++
++  if (
++    useCount > 0 &&
++    (changesCoordinates || archivesStop)
++  ) {
++    return NextResponse.json(
++      {
++        error:
++          "使用中の停留所は座標変更またはアーカイブできません。参照している経路点を先に整理してください。",
++        routePointCount,
++        routeSegmentPointCount,
++        useCount,
++      },
++      { status: 409 },
++    );
++  }
++
+   const result = await db.$transaction(
+     async (transaction) => {
+       const currentStop =
+@@ -299,9 +377,12 @@ export async function PATCH(
+       await transaction.auditLog.create({
+         data: {
+           userId: auth.session.user.id,
+-          action: nextIsActive
+-            ? "STOP_UPDATED"
+-            : "STOP_ARCHIVED",
++          action:
++            !currentStop.isActive && nextIsActive
++              ? "STOP_RESTORED"
++              : nextIsActive
++                ? "STOP_UPDATED"
++                : "STOP_ARCHIVED",
+           entityType: "Stop",
+           entityId: updatedStop.id,
+           beforeData: {
+diff --git a/src/app/api/admin/stops/route.ts b/src/app/api/admin/stops/route.ts
+index 1f63ee2ea3e649f582f9e90665c57772d2206a88..b6ce353af6a14fa450ec267f0780e7e8c990089f 100644
+--- a/src/app/api/admin/stops/route.ts
++++ b/src/app/api/admin/stops/route.ts
+@@ -37,6 +37,10 @@ function serializeStop(stop: {
+   archivedAt: Date | null;
+   createdAt: Date;
+   updatedAt: Date;
++  _count?: {
++    routePoints: number;
++    routeSegmentPoints: number;
++  };
+ }) {
+   return {
+     id: stop.id,
+@@ -47,6 +51,12 @@ function serializeStop(stop: {
+     archivedAt: stop.archivedAt?.toISOString() ?? null,
+     createdAt: stop.createdAt.toISOString(),
+     updatedAt: stop.updatedAt.toISOString(),
++    routePointCount: stop._count?.routePoints ?? 0,
++    routeSegmentPointCount:
++      stop._count?.routeSegmentPoints ?? 0,
++    useCount:
++      (stop._count?.routePoints ?? 0) +
++      (stop._count?.routeSegmentPoints ?? 0),
+   };
+ }
+ 
+@@ -97,6 +107,12 @@ export async function GET(request: Request): Promise<NextResponse> {
+       archivedAt: true,
+       createdAt: true,
+       updatedAt: true,
++      _count: {
++        select: {
++          routePoints: true,
++          routeSegmentPoints: true,
++        },
++      },
+     },
+   });
+ 
+diff --git a/src/components/admin/stop-editor.module.css b/src/components/admin/stop-editor.module.css
+new file mode 100644
+index 0000000000000000000000000000000000000000..68b8176972f52a33d6eeb60e519d573d873bdeb6
+--- /dev/null
++++ b/src/components/admin/stop-editor.module.css
+@@ -0,0 +1,444 @@
++.page {
++  min-height: 100vh;
++  padding: 28px;
++  color: #20242a;
++  background:
++    radial-gradient(circle at top left, #eef4f8 0, transparent 34%),
++    #f3f5f7;
++}
++
++.header {
++  display: flex;
++  align-items: flex-start;
++  justify-content: space-between;
++  gap: 24px;
++  max-width: 1680px;
++  margin: 0 auto 20px;
++}
++
++.header h1,
++.panelSection h2,
++.listSection h2 {
++  margin: 0;
++}
++
++.eyebrow,
++.sectionNumber {
++  margin: 0 0 4px;
++  color: #8a2d2d;
++  font-size: 0.72rem;
++  font-weight: 800;
++  letter-spacing: 0.16em;
++}
++
++.subtitle {
++  margin: 8px 0 0;
++  color: #606a75;
++}
++
++.headerActions {
++  display: flex;
++  align-items: center;
++  justify-content: flex-end;
++  flex-wrap: wrap;
++  gap: 10px;
++}
++
++.userName {
++  padding: 8px 12px;
++  color: #4c5560;
++  font-size: 0.9rem;
++}
++
++.secondaryButton,
++.primaryButton,
++.textButton,
++.segmentedControl button,
++.smallButton,
++.dangerButton {
++  border-radius: 9px;
++  font: inherit;
++  cursor: pointer;
++}
++
++.secondaryButton {
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  min-height: 38px;
++  padding: 8px 14px;
++  color: #313943;
++  text-decoration: none;
++  background: #ffffff;
++  border: 1px solid #d5dbe1;
++  box-shadow: 0 2px 8px rgb(28 37 48 / 6%);
++}
++
++.secondaryButton:disabled,
++.primaryButton:disabled,
++.smallButton:disabled,
++.dangerButton:disabled {
++  cursor: not-allowed;
++  opacity: 0.48;
++}
++
++.successNotice,
++.errorNotice {
++  max-width: 1680px;
++  margin: 0 auto 18px;
++  padding: 13px 16px;
++  border-radius: 10px;
++  font-weight: 700;
++}
++
++.successNotice {
++  color: #1d643a;
++  background: #e7f5ec;
++  border: 1px solid #b6dfc5;
++}
++
++.errorNotice {
++  color: #912b28;
++  background: #fff0ef;
++  border: 1px solid #efc0bd;
++}
++
++.workspace {
++  display: grid;
++  grid-template-columns: minmax(320px, 410px) minmax(520px, 1fr);
++  gap: 16px;
++  max-width: 1680px;
++  margin: 0 auto;
++  min-height: 690px;
++}
++
++.editorPanel,
++.mapPanel,
++.listSection {
++  background: #ffffff;
++  border: 1px solid #dfe4e8;
++  box-shadow: 0 10px 34px rgb(31 43 56 / 8%);
++}
++
++.editorPanel,
++.mapPanel {
++  border-radius: 14px;
++  overflow: hidden;
++}
++
++.panelSection {
++  padding: 22px;
++}
++
++.sectionHeading,
++.listHeader {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: 16px;
++  margin-bottom: 16px;
++}
++
++.sectionHeading h2,
++.listHeader h2 {
++  font-size: 1.08rem;
++}
++
++.editorStatus {
++  display: flex;
++  align-items: center;
++  gap: 9px;
++}
++
++.editingBadge,
++.inUseBadge,
++.countBadge {
++  border-radius: 999px;
++  font-size: 0.74rem;
++  font-weight: 800;
++}
++
++.editingBadge {
++  padding: 4px 8px;
++  color: #ffffff;
++  background: #9f332e;
++}
++
++.inUseBadge {
++  display: inline-block;
++  margin-left: 8px;
++  padding: 3px 7px;
++  color: #76591d;
++  background: #f7e9be;
++}
++
++.countBadge {
++  min-width: 30px;
++  padding: 5px 9px;
++  color: #4b5661;
++  text-align: center;
++  background: #edf1f4;
++}
++
++.textButton {
++  padding: 5px 0;
++  color: #7b3535;
++  background: transparent;
++  border: 0;
++  font-size: 0.82rem;
++}
++
++.field {
++  display: grid;
++  gap: 7px;
++  margin-top: 15px;
++}
++
++.field span {
++  color: #505a65;
++  font-size: 0.84rem;
++  font-weight: 700;
++}
++
++.field input,
++.searchInput {
++  width: 100%;
++  min-height: 42px;
++  box-sizing: border-box;
++  padding: 9px 11px;
++  color: #20242a;
++  background: #fbfcfd;
++  border: 1px solid #ccd4db;
++  border-radius: 9px;
++  font: inherit;
++}
++
++.field input:focus,
++.searchInput:focus {
++  outline: 3px solid rgb(39 105 164 / 16%);
++  border-color: #4d83b5;
++}
++
++.field input:disabled {
++  color: #69747e;
++  background: #edf1f3;
++}
++
++.coordinateGrid {
++  display: grid;
++  grid-template-columns: 1fr 1fr;
++  gap: 10px;
++}
++
++.coordinateHelp,
++.listNote {
++  color: #697680;
++  font-size: 0.82rem;
++  line-height: 1.65;
++}
++
++.coordinateHelp {
++  margin: 11px 0 0;
++}
++
++.usageSummary {
++  display: grid;
++  gap: 4px;
++  margin-top: 15px;
++  padding: 12px;
++  color: #4f5c66;
++  background: #f0f4f6;
++  border-radius: 10px;
++  font-size: 0.82rem;
++}
++
++.primaryButton {
++  width: 100%;
++  min-height: 46px;
++  margin-top: 20px;
++  padding: 11px 16px;
++  color: #ffffff;
++  background: #9f332e;
++  border: 0;
++  font-weight: 900;
++}
++
++.mapPanel {
++  position: relative;
++  display: grid;
++  grid-template-rows: auto 1fr auto;
++  min-height: 690px;
++}
++
++.mapToolbar {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  flex-wrap: wrap;
++  gap: 10px;
++  padding: 12px;
++  background: #ffffff;
++  border-bottom: 1px solid #dfe4e8;
++}
++
++.segmentedControl {
++  display: inline-flex;
++  padding: 3px;
++  background: #edf1f4;
++  border-radius: 10px;
++}
++
++.segmentedControl button {
++  padding: 7px 11px;
++  color: #59636e;
++  background: transparent;
++  border: 0;
++  font-size: 0.8rem;
++}
++
++.segmentedControl .activeControl {
++  color: #23313f;
++  background: #ffffff;
++  box-shadow: 0 1px 5px rgb(25 38 51 / 15%);
++  font-weight: 800;
++}
++
++.map {
++  min-height: 590px;
++}
++
++.mapStatus {
++  min-height: 46px;
++  display: flex;
++  align-items: center;
++  padding: 10px 14px;
++  color: #59636d;
++  background: #ffffff;
++  border-top: 1px solid #dfe4e8;
++  font-size: 0.84rem;
++}
++
++.validStatus {
++  color: #1e7042;
++  font-weight: 800;
++}
++
++.lockedStatus {
++  color: #8d5420;
++  font-weight: 800;
++}
++
++.listSection {
++  max-width: 1680px;
++  margin: 18px auto 0;
++  padding: 20px;
++  border-radius: 14px;
++}
++
++.listControls {
++  display: flex;
++  align-items: center;
++  gap: 10px;
++}
++
++.listControls .searchInput {
++  width: min(340px, 48vw);
++}
++
++.listNote {
++  margin: -5px 0 15px;
++}
++
++.tableWrap {
++  overflow-x: auto;
++}
++
++.tableWrap table {
++  width: 100%;
++  border-collapse: collapse;
++  font-size: 0.86rem;
++}
++
++.tableWrap th,
++.tableWrap td {
++  padding: 11px 12px;
++  text-align: left;
++  border-bottom: 1px solid #e4e8eb;
++  white-space: nowrap;
++}
++
++.tableWrap th {
++  color: #58636e;
++  background: #f6f8f9;
++  font-size: 0.76rem;
++  letter-spacing: 0.04em;
++}
++
++.tableWrap tbody tr:hover {
++  background: #fafbfc;
++}
++
++.tableActions {
++  display: flex;
++  gap: 7px;
++}
++
++.smallButton,
++.dangerButton {
++  min-height: 32px;
++  padding: 6px 10px;
++  background: #ffffff;
++  border: 1px solid #ccd4db;
++  font-size: 0.78rem;
++  font-weight: 800;
++}
++
++.smallButton {
++  color: #315b7e;
++}
++
++.dangerButton {
++  color: #9b302c;
++}
++
++@media (max-width: 980px) {
++  .workspace {
++    grid-template-columns: 1fr;
++  }
++
++  .mapPanel {
++    min-height: 560px;
++  }
++
++  .map {
++    min-height: 470px;
++  }
++}
++
++@media (max-width: 720px) {
++  .page {
++    padding: 16px;
++  }
++
++  .header {
++    display: grid;
++  }
++
++  .headerActions {
++    justify-content: flex-start;
++  }
++
++  .coordinateGrid {
++    grid-template-columns: 1fr;
++  }
++
++  .listHeader,
++  .listControls {
++    align-items: stretch;
++    flex-direction: column;
++  }
++
++  .listControls .searchInput {
++    width: 100%;
++  }
++}
+diff --git a/src/components/admin/stop-editor.tsx b/src/components/admin/stop-editor.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..0fa1fceeba95fc1eb17fafed66ff5f6fb92d932d
+--- /dev/null
++++ b/src/components/admin/stop-editor.tsx
+@@ -0,0 +1,923 @@
++"use client";
++
++// @refresh reset
++
++import Link from "next/link";
++import {
++  useCallback,
++  useEffect,
++  useMemo,
++  useRef,
++  useState,
++} from "react";
++import {
++  Map as MapLibreMap,
++  NavigationControl,
++  type GeoJSONSource,
++  type LngLatBoundsLike,
++  type MapMouseEvent,
++  type StyleSpecification,
++} from "maplibre-gl";
++
++import styles from "./stop-editor.module.css";
++
++type BaseMapType = "standard" | "pale";
++
++type StopSummary = {
++  id: string;
++  name: string;
++  latitude: number;
++  longitude: number;
++  isActive: boolean;
++  archivedAt: string | null;
++  createdAt: string;
++  updatedAt: string;
++  routePointCount: number;
++  routeSegmentPointCount: number;
++  useCount: number;
++};
++
++type Props = {
++  displayName: string;
++};
++
++const STANDARD_SOURCE_ID = "stop-editor-gsi-standard-source";
++const PALE_SOURCE_ID = "stop-editor-gsi-pale-source";
++const STANDARD_LAYER_ID = "stop-editor-gsi-standard-layer";
++const PALE_LAYER_ID = "stop-editor-gsi-pale-layer";
++const STOP_SOURCE_ID = "stop-editor-stop-source";
++const STOP_LAYER_ID = "stop-editor-stop-layer";
++const SELECTED_STOP_LAYER_ID = "stop-editor-selected-stop-layer";
++const DRAFT_SOURCE_ID = "stop-editor-draft-source";
++const DRAFT_LAYER_ID = "stop-editor-draft-layer";
++
++const GSI_ATTRIBUTION =
++  '<a href="https://maps.gsi.go.jp/development/ichiran.html" ' +
++  'target="_blank" rel="noopener noreferrer">地理院タイル</a>';
++
++function createEmptyFeatureCollection() {
++  return {
++    type: "FeatureCollection" as const,
++    features: [],
++  };
++}
++
++function createMapStyle(): StyleSpecification {
++  return {
++    version: 8,
++    sources: {
++      [STANDARD_SOURCE_ID]: {
++        type: "raster",
++        tiles: [
++          "https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png",
++        ],
++        tileSize: 256,
++        minzoom: 5,
++        maxzoom: 18,
++        attribution: GSI_ATTRIBUTION,
++      },
++      [PALE_SOURCE_ID]: {
++        type: "raster",
++        tiles: [
++          "https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png",
++        ],
++        tileSize: 256,
++        minzoom: 5,
++        maxzoom: 18,
++        attribution: GSI_ATTRIBUTION,
++      },
++      [STOP_SOURCE_ID]: {
++        type: "geojson",
++        data: createEmptyFeatureCollection(),
++      },
++      [DRAFT_SOURCE_ID]: {
++        type: "geojson",
++        data: createEmptyFeatureCollection(),
++      },
++    },
++    layers: [
++      {
++        id: STANDARD_LAYER_ID,
++        type: "raster",
++        source: STANDARD_SOURCE_ID,
++        layout: { visibility: "none" },
++      },
++      {
++        id: PALE_LAYER_ID,
++        type: "raster",
++        source: PALE_SOURCE_ID,
++        layout: { visibility: "visible" },
++        paint: {
++          "raster-opacity": 0.8,
++          "raster-contrast": -0.08,
++          "raster-saturation": -0.12,
++        },
++      },
++      {
++        id: STOP_LAYER_ID,
++        type: "circle",
++        source: STOP_SOURCE_ID,
++        paint: {
++          "circle-radius": 6,
++          "circle-color": "#ffffff",
++          "circle-stroke-width": 3,
++          "circle-stroke-color": "#346f9f",
++        },
++      },
++      {
++        id: SELECTED_STOP_LAYER_ID,
++        type: "circle",
++        source: STOP_SOURCE_ID,
++        filter: ["==", ["get", "selected"], true],
++        paint: {
++          "circle-radius": 10,
++          "circle-color": "#ffffff",
++          "circle-opacity": 0.25,
++          "circle-stroke-width": 4,
++          "circle-stroke-color": "#b8322c",
++        },
++      },
++      {
++        id: DRAFT_LAYER_ID,
++        type: "circle",
++        source: DRAFT_SOURCE_ID,
++        paint: {
++          "circle-radius": 8,
++          "circle-color": "#b8322c",
++          "circle-stroke-width": 3,
++          "circle-stroke-color": "#ffffff",
++        },
++      },
++    ],
++  };
++}
++
++function errorMessage(value: unknown, fallback: string): string {
++  if (
++    typeof value === "object" &&
++    value !== null &&
++    "error" in value &&
++    typeof value.error === "string"
++  ) {
++    return value.error;
++  }
++
++  return fallback;
++}
++
++function formatDate(value: string): string {
++  return new Intl.DateTimeFormat("ja-JP", {
++    dateStyle: "medium",
++    timeStyle: "short",
++    timeZone: "Asia/Tokyo",
++  }).format(new Date(value));
++}
++
++function parseCoordinate(value: string): number | null {
++  if (value.trim() === "") {
++    return null;
++  }
++
++  const parsed = Number(value);
++  return Number.isFinite(parsed) ? parsed : null;
++}
++
++export function StopEditor({ displayName }: Props) {
++  const mapContainerRef = useRef<HTMLDivElement | null>(null);
++  const mapRef = useRef<MapLibreMap | null>(null);
++  const coordinateEditableRef = useRef(true);
++
++  const [isMapLoaded, setIsMapLoaded] = useState(false);
++  const [baseMapType, setBaseMapType] =
++    useState<BaseMapType>("pale");
++
++  const [stops, setStops] = useState<StopSummary[]>([]);
++  const [query, setQuery] = useState("");
++  const [isStopsLoading, setIsStopsLoading] = useState(true);
++
++  const [name, setName] = useState("");
++  const [latitude, setLatitude] = useState("");
++  const [longitude, setLongitude] = useState("");
++  const [editingStop, setEditingStop] =
++    useState<StopSummary | null>(null);
++
++  const [isDetailLoading, setIsDetailLoading] =
++    useState(false);
++  const [isSaving, setIsSaving] = useState(false);
++  const [archivingStopId, setArchivingStopId] =
++    useState<string | null>(null);
++  const [notice, setNotice] = useState<string | null>(null);
++  const [error, setError] = useState<string | null>(null);
++
++  const coordinatesLocked =
++    editingStop !== null && editingStop.useCount > 0;
++
++  const parsedLatitude = useMemo(
++    () => parseCoordinate(latitude),
++    [latitude],
++  );
++  const parsedLongitude = useMemo(
++    () => parseCoordinate(longitude),
++    [longitude],
++  );
++
++  const hasValidCoordinates =
++    parsedLatitude !== null &&
++    parsedLatitude >= -90 &&
++    parsedLatitude <= 90 &&
++    parsedLongitude !== null &&
++    parsedLongitude >= -180 &&
++    parsedLongitude <= 180;
++
++  useEffect(() => {
++    coordinateEditableRef.current = !coordinatesLocked;
++  }, [coordinatesLocked]);
++
++  const loadStops = useCallback(async () => {
++    setIsStopsLoading(true);
++
++    try {
++      const params = new URLSearchParams();
++      const normalizedQuery = query.trim();
++
++      if (normalizedQuery) {
++        params.set("q", normalizedQuery);
++      }
++
++      const suffix = params.size > 0 ? `?${params}` : "";
++      const response = await fetch(`/api/admin/stops${suffix}`, {
++        cache: "no-store",
++      });
++      const body = (await response.json()) as
++        | { stops: StopSummary[] }
++        | { error?: string };
++
++      if (!response.ok || !("stops" in body)) {
++        throw new Error(
++          errorMessage(body, "停留所一覧を取得できませんでした"),
++        );
++      }
++
++      setStops(body.stops);
++    } catch (loadError) {
++      setError(
++        loadError instanceof Error
++          ? loadError.message
++          : "停留所一覧を取得できませんでした",
++      );
++    } finally {
++      setIsStopsLoading(false);
++    }
++  }, [query]);
++
++  useEffect(() => {
++    const timeoutId = window.setTimeout(() => {
++      void loadStops();
++    }, 250);
++
++    return () => window.clearTimeout(timeoutId);
++  }, [loadStops]);
++
++  useEffect(() => {
++    if (!mapContainerRef.current || mapRef.current) {
++      return;
++    }
++
++    const map = new MapLibreMap({
++      container: mapContainerRef.current,
++      style: createMapStyle(),
++      center: [134.82, 35.54],
++      zoom: 10,
++      minZoom: 5,
++      maxZoom: 19,
++      dragRotate: false,
++      pitchWithRotate: false,
++      touchPitch: false,
++    });
++
++    map.addControl(
++      new NavigationControl({
++        showCompass: false,
++        showZoom: true,
++      }),
++      "top-right",
++    );
++
++    const handleClick = (event: MapMouseEvent) => {
++      if (!coordinateEditableRef.current) {
++        return;
++      }
++
++      setLatitude(event.lngLat.lat.toFixed(7));
++      setLongitude(event.lngLat.lng.toFixed(7));
++      setNotice(null);
++      setError(null);
++    };
++
++    map.on("click", handleClick);
++    map.once("load", () => setIsMapLoaded(true));
++    mapRef.current = map;
++
++    return () => {
++      map.off("click", handleClick);
++      map.remove();
++      mapRef.current = null;
++    };
++  }, []);
++
++  useEffect(() => {
++    const map = mapRef.current;
++
++    if (!map || !isMapLoaded) {
++      return;
++    }
++
++    map.setLayoutProperty(
++      STANDARD_LAYER_ID,
++      "visibility",
++      baseMapType === "standard" ? "visible" : "none",
++    );
++    map.setLayoutProperty(
++      PALE_LAYER_ID,
++      "visibility",
++      baseMapType === "pale" ? "visible" : "none",
++    );
++  }, [baseMapType, isMapLoaded]);
++
++  useEffect(() => {
++    const map = mapRef.current;
++
++    if (!map || !isMapLoaded) {
++      return;
++    }
++
++    const stopSource = map.getSource(STOP_SOURCE_ID) as
++      | GeoJSONSource
++      | undefined;
++    const draftSource = map.getSource(DRAFT_SOURCE_ID) as
++      | GeoJSONSource
++      | undefined;
++
++    stopSource?.setData({
++      type: "FeatureCollection",
++      features: stops.map((stop) => ({
++        type: "Feature" as const,
++        id: stop.id,
++        properties: {
++          name: stop.name,
++          selected: stop.id === editingStop?.id,
++          useCount: stop.useCount,
++        },
++        geometry: {
++          type: "Point" as const,
++          coordinates: [stop.longitude, stop.latitude],
++        },
++      })),
++    });
++
++    draftSource?.setData({
++      type: "FeatureCollection",
++      features:
++        parsedLatitude !== null && parsedLongitude !== null
++          ? [
++              {
++                type: "Feature" as const,
++                properties: {},
++                geometry: {
++                  type: "Point" as const,
++                  coordinates: [parsedLongitude, parsedLatitude],
++                },
++              },
++            ]
++          : [],
++    });
++  }, [
++    editingStop?.id,
++    hasValidCoordinates,
++    isMapLoaded,
++    parsedLatitude,
++    parsedLongitude,
++    stops,
++  ]);
++
++  function resetEditor(options: { preserveNotice?: boolean } = {}) {
++    setName("");
++    setLatitude("");
++    setLongitude("");
++    setEditingStop(null);
++    setError(null);
++
++    if (!options.preserveNotice) {
++      setNotice(null);
++    }
++  }
++
++  async function startEdit(stop: StopSummary): Promise<void> {
++    setIsDetailLoading(true);
++    setNotice(null);
++    setError(null);
++
++    try {
++      const response = await fetch(
++        `/api/admin/stops/${encodeURIComponent(stop.id)}`,
++        { cache: "no-store" },
++      );
++      const body = (await response.json()) as
++        | { stop: StopSummary }
++        | { error?: string };
++
++      if (!response.ok || !("stop" in body)) {
++        throw new Error(
++          errorMessage(body, "停留所を取得できませんでした"),
++        );
++      }
++
++      const detail = body.stop;
++      setEditingStop(detail);
++      setName(detail.name);
++      setLatitude(detail.latitude.toFixed(7));
++      setLongitude(detail.longitude.toFixed(7));
++
++      const map = mapRef.current;
++      map?.easeTo({
++        center: [detail.longitude, detail.latitude],
++        zoom: Math.max(map.getZoom(), 16),
++        duration: 450,
++      });
++
++      window.scrollTo({ top: 0, behavior: "smooth" });
++    } catch (loadError) {
++      setError(
++        loadError instanceof Error
++          ? loadError.message
++          : "停留所を取得できませんでした",
++      );
++    } finally {
++      setIsDetailLoading(false);
++    }
++  }
++
++  function fitStops(): void {
++    const map = mapRef.current;
++
++    if (!map || stops.length === 0) {
++      return;
++    }
++
++    let minLng = stops[0].longitude;
++    let maxLng = stops[0].longitude;
++    let minLat = stops[0].latitude;
++    let maxLat = stops[0].latitude;
++
++    for (const stop of stops) {
++      minLng = Math.min(minLng, stop.longitude);
++      maxLng = Math.max(maxLng, stop.longitude);
++      minLat = Math.min(minLat, stop.latitude);
++      maxLat = Math.max(maxLat, stop.latitude);
++    }
++
++    if (stops.length === 1) {
++      map.easeTo({
++        center: [minLng, minLat],
++        zoom: 16,
++      });
++      return;
++    }
++
++    map.fitBounds(
++      [
++        [minLng, minLat],
++        [maxLng, maxLat],
++      ] as LngLatBoundsLike,
++      {
++        padding: 70,
++        maxZoom: 17,
++        duration: 500,
++      },
++    );
++  }
++
++  async function saveStop(): Promise<void> {
++    setNotice(null);
++    setError(null);
++
++    const normalizedName = name.trim();
++
++    if (!normalizedName) {
++      setError("停留所名を入力してください");
++      return;
++    }
++
++    if (!hasValidCoordinates) {
++      setError("有効な緯度と経度を指定してください");
++      return;
++    }
++
++    setIsSaving(true);
++
++    try {
++      const currentEditingStop = editingStop;
++      const isEditing = currentEditingStop !== null;
++      const response = await fetch(
++        currentEditingStop
++          ? `/api/admin/stops/${encodeURIComponent(currentEditingStop.id)}`
++          : "/api/admin/stops",
++        {
++          method: currentEditingStop ? "PATCH" : "POST",
++          headers: {
++            "Content-Type": "application/json",
++          },
++          body: JSON.stringify(
++            coordinatesLocked
++              ? { name: normalizedName }
++              : {
++                  name: normalizedName,
++                  latitude: parsedLatitude,
++                  longitude: parsedLongitude,
++                },
++          ),
++        },
++      );
++      const body = (await response.json()) as {
++        error?: string;
++        stop?: StopSummary;
++      };
++
++      if (!response.ok) {
++        throw new Error(
++          errorMessage(
++            body,
++            isEditing
++              ? "停留所を更新できませんでした"
++              : "停留所を登録できませんでした",
++          ),
++        );
++      }
++
++      setNotice(
++        `停留所「${normalizedName}」を${
++          isEditing ? "更新" : "登録"
++        }しました`,
++      );
++      resetEditor({ preserveNotice: true });
++      await loadStops();
++    } catch (saveError) {
++      setError(
++        saveError instanceof Error
++          ? saveError.message
++          : "停留所を保存できませんでした",
++      );
++    } finally {
++      setIsSaving(false);
++    }
++  }
++
++  async function archiveStop(stop: StopSummary): Promise<void> {
++    if (stop.useCount > 0) {
++      setError(
++        "使用中の停留所はアーカイブできません。参照している経路点を先に整理してください。",
++      );
++      return;
++    }
++
++    const confirmed = window.confirm(
++      `停留所「${stop.name}」をアーカイブしますか？`,
++    );
++
++    if (!confirmed) {
++      return;
++    }
++
++    setArchivingStopId(stop.id);
++    setNotice(null);
++    setError(null);
++
++    try {
++      const response = await fetch(
++        `/api/admin/stops/${encodeURIComponent(stop.id)}`,
++        {
++          method: "PATCH",
++          headers: {
++            "Content-Type": "application/json",
++          },
++          body: JSON.stringify({ isActive: false }),
++        },
++      );
++      const body = (await response.json()) as {
++        error?: string;
++      };
++
++      if (!response.ok) {
++        throw new Error(
++          errorMessage(body, "停留所をアーカイブできませんでした"),
++        );
++      }
++
++      if (editingStop?.id === stop.id) {
++        resetEditor({ preserveNotice: true });
++      }
++
++      setNotice(`停留所「${stop.name}」をアーカイブしました`);
++      await loadStops();
++    } catch (archiveError) {
++      setError(
++        archiveError instanceof Error
++          ? archiveError.message
++          : "停留所をアーカイブできませんでした",
++      );
++    } finally {
++      setArchivingStopId(null);
++    }
++  }
++
++  const canSave =
++    !isSaving &&
++    !isDetailLoading &&
++    name.trim() !== "" &&
++    hasValidCoordinates;
++
++  return (
++    <main className={styles.page}>
++      <header className={styles.header}>
++        <div>
++          <p className={styles.eyebrow}>ADMIN</p>
++          <h1>停留所マスター</h1>
++          <p className={styles.subtitle}>
++            地図上で停留所の位置を指定し、名称と座標を管理します。
++          </p>
++        </div>
++
++        <div className={styles.headerActions}>
++          <span className={styles.userName}>{displayName}</span>
++          <Link href="/admin" className={styles.secondaryButton}>
++            管理画面へ戻る
++          </Link>
++          <Link href="/" className={styles.secondaryButton}>
++            地図へ戻る
++          </Link>
++        </div>
++      </header>
++
++      {(notice || error) && (
++        <div
++          className={
++            error ? styles.errorNotice : styles.successNotice
++          }
++          role="status"
++        >
++          {error ?? notice}
++        </div>
++      )}
++
++      <section className={styles.workspace}>
++        <aside className={styles.editorPanel}>
++          <section className={styles.panelSection}>
++            <div className={styles.sectionHeading}>
++              <div>
++                <p className={styles.sectionNumber}>01</p>
++                <h2>{editingStop ? "停留所を編集" : "停留所を登録"}</h2>
++              </div>
++
++              <div className={styles.editorStatus}>
++                {editingStop && (
++                  <span className={styles.editingBadge}>編集中</span>
++                )}
++                <button
++                  type="button"
++                  className={styles.textButton}
++                  onClick={() => resetEditor()}
++                >
++                  {editingStop ? "編集を中止" : "入力をクリア"}
++                </button>
++              </div>
++            </div>
++
++            <label className={styles.field}>
++              <span>停留所名</span>
++              <input
++                value={name}
++                onChange={(event) => setName(event.target.value)}
++                maxLength={200}
++                placeholder="例：駅前"
++              />
++            </label>
++
++            <div className={styles.coordinateGrid}>
++              <label className={styles.field}>
++                <span>緯度</span>
++                <input
++                  type="number"
++                  min={-90}
++                  max={90}
++                  step="0.0000001"
++                  value={latitude}
++                  disabled={coordinatesLocked}
++                  onChange={(event) =>
++                    setLatitude(event.target.value)
++                  }
++                  placeholder="35.0000000"
++                />
++              </label>
++
++              <label className={styles.field}>
++                <span>経度</span>
++                <input
++                  type="number"
++                  min={-180}
++                  max={180}
++                  step="0.0000001"
++                  value={longitude}
++                  disabled={coordinatesLocked}
++                  onChange={(event) =>
++                    setLongitude(event.target.value)
++                  }
++                  placeholder="135.0000000"
++                />
++              </label>
++            </div>
++
++            <p className={styles.coordinateHelp}>
++              {coordinatesLocked
++                ? "この停留所は経路で使用中のため、座標は変更できません。名称だけ変更できます。"
++                : "地図をクリックすると、緯度と経度を7桁精度で入力できます。"}
++            </p>
++
++            {editingStop && (
++              <div className={styles.usageSummary}>
++                <strong>使用状況</strong>
++                <span>
++                  完成経路 {editingStop.routePointCount}点・経路断片 {editingStop.routeSegmentPointCount}点
++                </span>
++              </div>
++            )}
++
++            <button
++              type="button"
++              className={styles.primaryButton}
++              disabled={!canSave}
++              onClick={() => void saveStop()}
++            >
++              {isSaving
++                ? editingStop
++                  ? "更新しています…"
++                  : "登録しています…"
++                : editingStop
++                  ? "停留所を更新"
++                  : "停留所を登録"}
++            </button>
++          </section>
++        </aside>
++
++        <section className={styles.mapPanel}>
++          <div className={styles.mapToolbar}>
++            <div className={styles.segmentedControl}>
++              <button
++                type="button"
++                className={
++                  baseMapType === "pale"
++                    ? styles.activeControl
++                    : undefined
++                }
++                onClick={() => setBaseMapType("pale")}
++              >
++                淡色地図
++              </button>
++              <button
++                type="button"
++                className={
++                  baseMapType === "standard"
++                    ? styles.activeControl
++                    : undefined
++                }
++                onClick={() => setBaseMapType("standard")}
++              >
++                標準地図
++              </button>
++            </div>
++
++            <button
++              type="button"
++              className={styles.secondaryButton}
++              disabled={stops.length === 0}
++              onClick={fitStops}
++            >
++              全停留所を表示
++            </button>
++          </div>
++
++          <div ref={mapContainerRef} className={styles.map} />
++
++          <div className={styles.mapStatus}>
++            {coordinatesLocked ? (
++              <span className={styles.lockedStatus}>
++                使用中停留所：座標編集をロックしています
++              </span>
++            ) : hasValidCoordinates ? (
++              <span className={styles.validStatus}>
++                緯度 {parsedLatitude?.toFixed(7)}・経度 {parsedLongitude?.toFixed(7)}
++              </span>
++            ) : (
++              <span>地図をクリックして停留所位置を指定してください</span>
++            )}
++          </div>
++        </section>
++      </section>
++
++      <section className={styles.listSection}>
++        <div className={styles.listHeader}>
++          <div>
++            <p className={styles.sectionNumber}>02</p>
++            <h2>登録済み停留所</h2>
++          </div>
++
++          <div className={styles.listControls}>
++            <span className={styles.countBadge}>{stops.length}</span>
++            <input
++              className={styles.searchInput}
++              value={query}
++              onChange={(event) => setQuery(event.target.value)}
++              placeholder="停留所名で検索"
++            />
++          </div>
++        </div>
++
++        <p className={styles.listNote}>
++          経路で使用中の停留所は名称のみ編集できます。座標変更とアーカイブは、参照している経路点を整理してから実行してください。
++        </p>
++
++        <div className={styles.tableWrap}>
++          <table>
++            <thead>
++              <tr>
++                <th>停留所名</th>
++                <th>緯度</th>
++                <th>経度</th>
++                <th>完成経路</th>
++                <th>経路断片</th>
++                <th>更新日時</th>
++                <th>操作</th>
++              </tr>
++            </thead>
++            <tbody>
++              {isStopsLoading ? (
++                <tr>
++                  <td colSpan={7}>読み込み中…</td>
++                </tr>
++              ) : stops.length === 0 ? (
++                <tr>
++                  <td colSpan={7}>該当する停留所がありません</td>
++                </tr>
++              ) : (
++                stops.map((stop) => (
++                  <tr key={stop.id}>
++                    <td>
++                      <strong>{stop.name}</strong>
++                      {stop.useCount > 0 && (
++                        <span className={styles.inUseBadge}>使用中</span>
++                      )}
++                    </td>
++                    <td>{stop.latitude.toFixed(7)}</td>
++                    <td>{stop.longitude.toFixed(7)}</td>
++                    <td>{stop.routePointCount}</td>
++                    <td>{stop.routeSegmentPointCount}</td>
++                    <td>{formatDate(stop.updatedAt)}</td>
++                    <td>
++                      <div className={styles.tableActions}>
++                        <button
++                          type="button"
++                          className={styles.smallButton}
++                          disabled={isDetailLoading}
++                          onClick={() => void startEdit(stop)}
++                        >
++                          編集
++                        </button>
++                        <button
++                          type="button"
++                          className={styles.dangerButton}
++                          disabled={
++                            stop.useCount > 0 ||
++                            archivingStopId !== null
++                          }
++                          title={
++                            stop.useCount > 0
++                              ? "使用中の停留所はアーカイブできません"
++                              : undefined
++                          }
++                          onClick={() => void archiveStop(stop)}
++                        >
++                          {archivingStopId === stop.id
++                            ? "処理中"
++                            : "アーカイブ"}
++                        </button>
++                      </div>
++                    </td>
++                  </tr>
++                ))
++              )}
++            </tbody>
++          </table>
++        </div>
++      </section>
++    </main>
++  );
++}

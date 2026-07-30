@@ -37,6 +37,10 @@ function serializeStop(stop: {
   archivedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
+  _count?: {
+    routePoints: number;
+    routeSegmentPoints: number;
+  };
 }) {
   return {
     id: stop.id,
@@ -47,6 +51,12 @@ function serializeStop(stop: {
     archivedAt: stop.archivedAt?.toISOString() ?? null,
     createdAt: stop.createdAt.toISOString(),
     updatedAt: stop.updatedAt.toISOString(),
+    routePointCount: stop._count?.routePoints ?? 0,
+    routeSegmentPointCount:
+      stop._count?.routeSegmentPoints ?? 0,
+    useCount:
+      (stop._count?.routePoints ?? 0) +
+      (stop._count?.routeSegmentPoints ?? 0),
   };
 }
 
@@ -97,6 +107,12 @@ export async function GET(request: Request): Promise<NextResponse> {
       archivedAt: true,
       createdAt: true,
       updatedAt: true,
+      _count: {
+        select: {
+          routePoints: true,
+          routeSegmentPoints: true,
+        },
+      },
     },
   });
 
