@@ -1,0 +1,462 @@
+.page {
+  min-height: 100vh;
+  color: #1c2830;
+  background: #f4f7f9;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 24px clamp(18px, 4vw, 54px);
+  border-bottom: 1px solid #d5dde2;
+  background: rgb(255 255 255 / 94%);
+  box-shadow: 0 2px 12px rgb(24 42 54 / 6%);
+}
+
+.header h1 {
+  margin: 3px 0 0;
+  font-size: clamp(1.6rem, 3vw, 2.2rem);
+}
+
+.eyebrow,
+.sectionNumber {
+  margin: 0;
+  color: #285f89;
+  font-size: 0.72rem;
+  font-weight: 900;
+  letter-spacing: 0.14em;
+}
+
+.subtitle {
+  margin: 7px 0 0;
+  color: #657580;
+  font-size: 0.9rem;
+}
+
+.headerActions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.userName {
+  margin-right: 5px;
+  color: #4d5d67;
+  font-size: 0.86rem;
+}
+
+.secondaryButton,
+.primaryButton,
+.previewButton,
+.searchBar button,
+.cardActions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+  padding: 8px 14px;
+  border: 1px solid #aebbc4;
+  border-radius: 8px;
+  color: #263943;
+  background: #fff;
+  font: inherit;
+  font-size: 0.84rem;
+  font-weight: 750;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.secondaryButton:hover,
+.cardActions button:hover,
+.searchBar button:hover {
+  border-color: #768c9a;
+  background: #eef3f6;
+}
+
+.primaryButton,
+.previewButton {
+  border-color: #245d87;
+  color: #fff;
+  background: #245d87;
+}
+
+.primaryButton:hover,
+.previewButton:hover {
+  background: #194a70;
+}
+
+.primaryButton:disabled,
+.previewButton:disabled,
+.cardActions button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.successNotice,
+.errorNotice {
+  width: min(1240px, calc(100% - 40px));
+  margin: 22px auto 0;
+  padding: 14px 17px;
+  border-radius: 10px;
+  font-size: 0.88rem;
+  font-weight: 700;
+}
+
+.successNotice {
+  border: 1px solid #a9d1ba;
+  color: #1f6540;
+  background: #eef8f2;
+}
+
+.errorNotice {
+  border: 1px solid #e1b1b1;
+  color: #8b2929;
+  background: #fff1f1;
+}
+
+.content {
+  display: grid;
+  gap: 24px;
+  width: min(1240px, calc(100% - 40px));
+  margin: 0 auto;
+  padding: 28px 0 60px;
+}
+
+.editor {
+  display: grid;
+  gap: 24px;
+}
+
+.panel {
+  padding: 24px;
+  border: 1px solid #d5dee3;
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 8px 24px rgb(24 43 56 / 5%);
+}
+
+.panelHeading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 18px;
+  margin-bottom: 20px;
+}
+
+.panelHeading h2 {
+  margin: 4px 0 0;
+  font-size: 1.25rem;
+}
+
+.panelHeading p:not(.sectionNumber) {
+  max-width: 760px;
+  margin: 8px 0 0;
+  color: #687883;
+  font-size: 0.86rem;
+  line-height: 1.65;
+}
+
+.textButton {
+  border: 0;
+  color: #285f89;
+  background: transparent;
+  font: inherit;
+  font-size: 0.84rem;
+  font-weight: 750;
+  cursor: pointer;
+}
+
+.formGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.field {
+  display: grid;
+  gap: 7px;
+}
+
+.field > span {
+  color: #41515b;
+  font-size: 0.8rem;
+  font-weight: 800;
+}
+
+.fullField {
+  grid-column: 1 / -1;
+}
+
+.field input,
+.field select,
+.searchBar input,
+.searchBar select,
+.stopTable input,
+.stopTable select {
+  width: 100%;
+  min-height: 42px;
+  padding: 9px 11px;
+  border: 1px solid #bdc9d0;
+  border-radius: 8px;
+  color: #1f303a;
+  background: #fff;
+  font: inherit;
+  font-size: 0.87rem;
+}
+
+.field input:focus,
+.field select:focus,
+.searchBar input:focus,
+.searchBar select:focus,
+.stopTable input:focus,
+.stopTable select:focus {
+  outline: 2px solid rgb(36 93 135 / 18%);
+  border-color: #4079a2;
+}
+
+.stopTableWrap {
+  overflow-x: auto;
+  border: 1px solid #dbe2e6;
+  border-radius: 11px;
+}
+
+.stopTable {
+  width: 100%;
+  min-width: 920px;
+  border-collapse: collapse;
+}
+
+.stopTable th,
+.stopTable td {
+  padding: 12px 10px;
+  border-bottom: 1px solid #e3e8eb;
+  text-align: left;
+  vertical-align: middle;
+}
+
+.stopTable th {
+  color: #5b6c76;
+  background: #f5f8fa;
+  font-size: 0.74rem;
+  font-weight: 850;
+}
+
+.stopTable td {
+  font-size: 0.84rem;
+}
+
+.stopTable tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.stopTable strong {
+  display: block;
+}
+
+.stopMeta {
+  display: block;
+  margin-top: 3px;
+  color: #84919a;
+  font-size: 0.72rem;
+}
+
+.sequenceCell,
+.distanceCell {
+  color: #63737d;
+  white-space: nowrap;
+}
+
+.timeInput {
+  min-width: 100px;
+  font-variant-numeric: tabular-nums;
+}
+
+.computedTime {
+  display: inline-flex;
+  min-width: 78px;
+  padding: 7px 9px;
+  border-radius: 7px;
+  color: #2f5f7f;
+  background: #eef4f7;
+  font-variant-numeric: tabular-nums;
+  font-weight: 750;
+}
+
+.saveBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  margin-top: 20px;
+  padding-top: 18px;
+  border-top: 1px solid #e1e7ea;
+}
+
+.saveBar div {
+  display: grid;
+  gap: 3px;
+}
+
+.saveBar span {
+  color: #72808a;
+  font-size: 0.8rem;
+}
+
+.emptyState {
+  margin: 0;
+  padding: 30px 18px;
+  border: 1px dashed #cbd6dc;
+  border-radius: 10px;
+  color: #74838c;
+  background: #f8fafb;
+  text-align: center;
+}
+
+.searchBar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 180px auto;
+  gap: 10px;
+  margin-bottom: 18px;
+}
+
+.tripGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.tripCard {
+  display: grid;
+  gap: 18px;
+  padding: 19px;
+  border: 1px solid #d6dfe4;
+  border-radius: 12px;
+  background: #fbfcfd;
+}
+
+.tripCardHeader {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.tripCardHeader h3 {
+  margin: 8px 0 4px;
+  font-size: 1.08rem;
+}
+
+.tripCardHeader code {
+  color: #5d6c75;
+  font-size: 0.78rem;
+}
+
+.tripCardHeader > span {
+  color: #71808a;
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+
+.dayBadge {
+  display: inline-flex;
+  padding: 4px 8px;
+  border-radius: 999px;
+  color: #1b5278;
+  background: #e4eff5;
+  font-size: 0.68rem;
+  font-weight: 850;
+}
+
+.tripCard dl {
+  display: grid;
+  gap: 9px;
+  margin: 0;
+}
+
+.tripCard dl > div {
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr);
+  gap: 10px;
+}
+
+.tripCard dt {
+  color: #7a8790;
+  font-size: 0.76rem;
+}
+
+.tripCard dd {
+  margin: 0;
+  color: #344650;
+  font-size: 0.82rem;
+}
+
+.cardActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 14px;
+  border-top: 1px solid #e2e7ea;
+}
+
+.dangerButton {
+  border-color: #d4a2a2 !important;
+  color: #9a3030 !important;
+}
+
+@media (max-width: 880px) {
+  .header {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .headerActions {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .tripGrid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 680px) {
+  .header {
+    padding: 20px 16px;
+  }
+
+  .content,
+  .successNotice,
+  .errorNotice {
+    width: min(100% - 24px, 1240px);
+  }
+
+  .panel {
+    padding: 18px;
+  }
+
+  .formGrid,
+  .searchBar {
+    grid-template-columns: 1fr;
+  }
+
+  .fullField {
+    grid-column: auto;
+  }
+
+  .panelHeading,
+  .saveBar {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .primaryButton,
+  .previewButton {
+    width: 100%;
+  }
+
+  .userName {
+    width: 100%;
+  }
+}
