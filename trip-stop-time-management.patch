@@ -1,0 +1,3369 @@
+diff --git a/prisma/migrations/20260730233000_add_trips_and_stop_times/migration.sql b/prisma/migrations/20260730233000_add_trips_and_stop_times/migration.sql
+new file mode 100644
+index 0000000000000000000000000000000000000000..ffe8a21d6c0a5fc5c91cbe14ee0e3dba9a89abaf
+--- /dev/null
++++ b/prisma/migrations/20260730233000_add_trips_and_stop_times/migration.sql
+@@ -0,0 +1,82 @@
++-- CreateEnum
++CREATE TYPE "StopTimeMode" AS ENUM ('TIMEPOINT', 'INTERPOLATED', 'PASS', 'SKIPPED');
++
++-- CreateTable
++CREATE TABLE "trips" (
++    "id" TEXT NOT NULL,
++    "name" TEXT NOT NULL,
++    "code" TEXT NOT NULL,
++    "route_id" TEXT NOT NULL,
++    "service_calendar_id" TEXT NOT NULL,
++    "service_day_type" "ServiceDayType" NOT NULL,
++    "is_active" BOOLEAN NOT NULL DEFAULT true,
++    "archived_at" TIMESTAMP(3),
++    "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
++    "updated_at" TIMESTAMP(3) NOT NULL,
++    "created_by_id" TEXT NOT NULL,
++    "updated_by_id" TEXT NOT NULL,
++
++    CONSTRAINT "trips_pkey" PRIMARY KEY ("id")
++);
++
++-- CreateTable
++CREATE TABLE "trip_stop_times" (
++    "id" TEXT NOT NULL,
++    "trip_id" TEXT NOT NULL,
++    "route_point_id" TEXT NOT NULL,
++    "sequence" INTEGER NOT NULL,
++    "stop_id" TEXT NOT NULL,
++    "mode" "StopTimeMode" NOT NULL,
++    "arrival_seconds" INTEGER,
++    "departure_seconds" INTEGER,
++    "cumulative_distance_meters" INTEGER NOT NULL,
++    "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
++    "updated_at" TIMESTAMP(3) NOT NULL,
++
++    CONSTRAINT "trip_stop_times_pkey" PRIMARY KEY ("id")
++);
++
++-- CreateIndex
++CREATE UNIQUE INDEX "trips_service_calendar_id_service_day_type_code_key" ON "trips"("service_calendar_id", "service_day_type", "code");
++
++-- CreateIndex
++CREATE INDEX "trips_route_id_idx" ON "trips"("route_id");
++
++-- CreateIndex
++CREATE INDEX "trips_service_calendar_id_service_day_type_idx" ON "trips"("service_calendar_id", "service_day_type");
++
++-- CreateIndex
++CREATE INDEX "trips_is_active_archived_at_idx" ON "trips"("is_active", "archived_at");
++
++-- CreateIndex
++CREATE UNIQUE INDEX "trip_stop_times_trip_id_sequence_key" ON "trip_stop_times"("trip_id", "sequence");
++
++-- CreateIndex
++CREATE UNIQUE INDEX "trip_stop_times_trip_id_route_point_id_key" ON "trip_stop_times"("trip_id", "route_point_id");
++
++-- CreateIndex
++CREATE INDEX "trip_stop_times_route_point_id_idx" ON "trip_stop_times"("route_point_id");
++
++-- CreateIndex
++CREATE INDEX "trip_stop_times_stop_id_idx" ON "trip_stop_times"("stop_id");
++
++-- AddForeignKey
++ALTER TABLE "trips" ADD CONSTRAINT "trips_route_id_fkey" FOREIGN KEY ("route_id") REFERENCES "routes"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
++
++-- AddForeignKey
++ALTER TABLE "trips" ADD CONSTRAINT "trips_service_calendar_id_fkey" FOREIGN KEY ("service_calendar_id") REFERENCES "service_calendars"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
++
++-- AddForeignKey
++ALTER TABLE "trips" ADD CONSTRAINT "trips_created_by_id_fkey" FOREIGN KEY ("created_by_id") REFERENCES "users"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
++
++-- AddForeignKey
++ALTER TABLE "trips" ADD CONSTRAINT "trips_updated_by_id_fkey" FOREIGN KEY ("updated_by_id") REFERENCES "users"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
++
++-- AddForeignKey
++ALTER TABLE "trip_stop_times" ADD CONSTRAINT "trip_stop_times_trip_id_fkey" FOREIGN KEY ("trip_id") REFERENCES "trips"("id") ON DELETE CASCADE ON UPDATE CASCADE;
++
++-- AddForeignKey
++ALTER TABLE "trip_stop_times" ADD CONSTRAINT "trip_stop_times_route_point_id_fkey" FOREIGN KEY ("route_point_id") REFERENCES "route_points"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
++
++-- AddForeignKey
++ALTER TABLE "trip_stop_times" ADD CONSTRAINT "trip_stop_times_stop_id_fkey" FOREIGN KEY ("stop_id") REFERENCES "stops"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+diff --git a/prisma/schema.prisma b/prisma/schema.prisma
+index ce5f30a881b49e769092a604016915253c359303..5e7398d05685542c44fbd8730123ebbb830f65dd 100644
+--- a/prisma/schema.prisma
++++ b/prisma/schema.prisma
+@@ -25,6 +25,13 @@ enum ServiceDayType {
+   NO_SERVICE
+ }
+ 
++enum StopTimeMode {
++  TIMEPOINT
++  INTERPOLATED
++  PASS
++  SKIPPED
++}
++
+ model User {
+   id                 String    @id @default(cuid())
+   loginId            String    @unique @map("login_id")
+@@ -51,6 +58,9 @@ model User {
+   serviceCalendarsCreated ServiceCalendar[] @relation("ServiceCalendarCreatedBy")
+   serviceCalendarsUpdated ServiceCalendar[] @relation("ServiceCalendarUpdatedBy")
+ 
++  tripsCreated Trip[] @relation("TripCreatedBy")
++  tripsUpdated Trip[] @relation("TripUpdatedBy")
++
+   @@map("users")
+ }
+ 
+@@ -104,6 +114,7 @@ model Stop {
+ 
+   routePoints        RoutePoint[]
+   routeSegmentPoints RouteSegmentPoint[]
++  tripStopTimes      TripStopTime[]
+ 
+   @@index([name])
+   @@index([isActive, archivedAt])
+@@ -126,6 +137,7 @@ model Route {
+ 
+   points      RoutePoint[]
+   segmentUses RouteSegmentUse[]
++  trips       Trip[]
+ 
+   @@unique([name, version])
+   @@index([isActive, archivedAt])
+@@ -146,6 +158,8 @@ model RoutePoint {
+   route Route @relation(fields: [routeId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+   stop  Stop? @relation(fields: [stopId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+ 
++  tripStopTimes TripStopTime[]
++
+   @@unique([routeId, sequence])
+   @@index([stopId])
+   @@index([routeId, pointKind])
+@@ -235,6 +249,7 @@ model ServiceCalendar {
+   updatedBy User @relation("ServiceCalendarUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Cascade)
+ 
+   exceptions ServiceCalendarException[]
++  trips      Trip[]
+ 
+   @@index([name])
+   @@index([validFrom, validTo])
+@@ -257,3 +272,55 @@ model ServiceCalendarException {
+   @@index([date])
+   @@map("service_calendar_exceptions")
+ }
++
++model Trip {
++  id                String         @id @default(cuid())
++  name              String
++  code              String
++  routeId           String         @map("route_id")
++  serviceCalendarId String         @map("service_calendar_id")
++  serviceDayType    ServiceDayType @map("service_day_type")
++  isActive          Boolean        @default(true) @map("is_active")
++  archivedAt        DateTime?      @map("archived_at")
++  createdAt         DateTime       @default(now()) @map("created_at")
++  updatedAt         DateTime       @updatedAt @map("updated_at")
++  createdById       String         @map("created_by_id")
++  updatedById       String         @map("updated_by_id")
++
++  route           Route           @relation(fields: [routeId], references: [id], onDelete: Restrict, onUpdate: Cascade)
++  serviceCalendar ServiceCalendar @relation(fields: [serviceCalendarId], references: [id], onDelete: Restrict, onUpdate: Cascade)
++  createdBy       User            @relation("TripCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Cascade)
++  updatedBy       User            @relation("TripUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Cascade)
++
++  stopTimes TripStopTime[]
++
++  @@unique([serviceCalendarId, serviceDayType, code])
++  @@index([routeId])
++  @@index([serviceCalendarId, serviceDayType])
++  @@index([isActive, archivedAt])
++  @@map("trips")
++}
++
++model TripStopTime {
++  id                       String       @id @default(cuid())
++  tripId                   String       @map("trip_id")
++  routePointId             String       @map("route_point_id")
++  sequence                 Int
++  stopId                   String       @map("stop_id")
++  mode                     StopTimeMode
++  arrivalSeconds           Int?         @map("arrival_seconds")
++  departureSeconds         Int?         @map("departure_seconds")
++  cumulativeDistanceMeters Int          @map("cumulative_distance_meters")
++  createdAt                DateTime     @default(now()) @map("created_at")
++  updatedAt                DateTime     @updatedAt @map("updated_at")
++
++  trip       Trip       @relation(fields: [tripId], references: [id], onDelete: Cascade, onUpdate: Cascade)
++  routePoint RoutePoint @relation(fields: [routePointId], references: [id], onDelete: Restrict, onUpdate: Cascade)
++  stop       Stop       @relation(fields: [stopId], references: [id], onDelete: Restrict, onUpdate: Cascade)
++
++  @@unique([tripId, sequence])
++  @@unique([tripId, routePointId])
++  @@index([routePointId])
++  @@index([stopId])
++  @@map("trip_stop_times")
++}
+diff --git a/src/app/admin/page.tsx b/src/app/admin/page.tsx
+index 0390e15742f1403385fdbf20893ba1c941c6dab9..0a906221b89eea2c8dc15a4bba45720c73e2646e 100644
+--- a/src/app/admin/page.tsx
++++ b/src/app/admin/page.tsx
+@@ -54,6 +54,18 @@ const adminMenus = [
+       "指定日の運行区分判定",
+     ],
+   },
++  {
++    href: "/admin/trips",
++    number: "05",
++    title: "便・停留所時刻管理",
++    description:
++      "完成経路と運行日区分を選び、停留所ごとの時刻と経路距離による補間結果を管理します。",
++    features: [
++      "停留所ごとの到着・発車時刻",
++      "経路距離による時刻補間",
++      "通過・運行対象外の設定",
++    ],
++  },
+ ] as const;
+ 
+ export default async function AdminPage() {
+@@ -98,10 +110,10 @@ export default async function AdminPage() {
+             <p className={styles.sectionLabel}>
+               MASTER DATA
+             </p>
+-            <h2>基礎マスターと運行日</h2>
++            <h2>基礎マスターから便・時刻表まで</h2>
+             <p>
+-              停留所と経路を整備し、便・時刻表から参照する
+-              運行日区分を設定します。
++              停留所と経路、運行日区分を整備し、停留所単位の
++              時刻を持つ便を作成します。
+             </p>
+           </div>
+ 
+@@ -131,6 +143,13 @@ export default async function AdminPage() {
+               <span>4</span>
+               運行日を設定
+             </li>
++            <li aria-hidden="true" className={styles.arrow}>
++              →
++            </li>
++            <li>
++              <span>5</span>
++              便・時刻表を作成
++            </li>
+           </ol>
+         </section>
+ 
+@@ -170,8 +189,8 @@ export default async function AdminPage() {
+           <div>
+             <h2>管理機能の追加方針</h2>
+             <p>
+-              便・時刻表、車両、運用、投稿承認などの管理機能も、
+-              実装後にこの画面へ順次追加します。
++              車両、運用、投稿承認などの管理機能も、実装後に
++              この画面へ順次追加します。
+             </p>
+           </div>
+         </section>
+diff --git a/src/app/admin/trips/page.tsx b/src/app/admin/trips/page.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..aaf34f115e1b50ffe0776b485835364554c1be93
+--- /dev/null
++++ b/src/app/admin/trips/page.tsx
+@@ -0,0 +1,18 @@
++import { redirect } from "next/navigation";
++
++import { TripEditor } from "../../../components/admin/trip-editor";
++import { requireCurrentSession } from "../../../lib/auth/session";
++
++export default async function TripAdminPage() {
++  const session = await requireCurrentSession();
++
++  if (session.user.mustChangePassword) {
++    redirect("/change-password");
++  }
++
++  if (session.user.role !== "ADMIN") {
++    redirect("/");
++  }
++
++  return <TripEditor displayName={session.user.displayName} />;
++}
+diff --git a/src/app/api/admin/trips/[id]/route.ts b/src/app/api/admin/trips/[id]/route.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..3547ffad3c8c630792a492c5f13f42f2224fd83d
+--- /dev/null
++++ b/src/app/api/admin/trips/[id]/route.ts
+@@ -0,0 +1,282 @@
++import { Prisma } from "@prisma/client";
++import { NextResponse } from "next/server";
++
++import { requireAdminForApi } from "../../../../../lib/auth/api";
++import { isSameOriginRequest } from "../../../../../lib/auth/request";
++import { db } from "../../../../../lib/db";
++import {
++  createStopTimeData,
++  normalizeTripMetadata,
++  serializeTripDetail,
++  tripDetailSelect,
++  type TripMetadataInput,
++} from "../../../../../lib/trips/trip-data";
++import {
++  normalizeTripSchedule,
++  TripScheduleError,
++} from "../../../../../lib/trips/trip-schedule";
++
++export const runtime = "nodejs";
++
++type RouteContext = {
++  params: Promise<{
++    id: string;
++  }>;
++};
++
++type UpdateTripRequest = TripMetadataInput & {
++  action?: unknown;
++  stopTimes?: unknown;
++};
++
++function isUniqueConstraintError(error: unknown): boolean {
++  return (
++    error instanceof Prisma.PrismaClientKnownRequestError &&
++    error.code === "P2002"
++  );
++}
++
++export async function GET(
++  _request: Request,
++  { params }: RouteContext,
++): Promise<NextResponse> {
++  const auth = await requireAdminForApi();
++
++  if (!auth.ok) {
++    return auth.response;
++  }
++
++  const { id } = await params;
++  const trip = await db.trip.findUnique({
++    where: {
++      id,
++    },
++    select: tripDetailSelect,
++  });
++
++  if (!trip) {
++    return NextResponse.json(
++      { error: "便が見つかりません" },
++      { status: 404 },
++    );
++  }
++
++  return NextResponse.json({
++    trip: serializeTripDetail(trip),
++  });
++}
++
++export async function PATCH(
++  request: Request,
++  { params }: RouteContext,
++): Promise<NextResponse> {
++  if (!isSameOriginRequest(request)) {
++    return NextResponse.json(
++      { error: "不正なリクエストです" },
++      { status: 403 },
++    );
++  }
++
++  const auth = await requireAdminForApi();
++
++  if (!auth.ok) {
++    return auth.response;
++  }
++
++  const { id } = await params;
++  let body: UpdateTripRequest;
++
++  try {
++    body = (await request.json()) as UpdateTripRequest;
++  } catch {
++    return NextResponse.json(
++      { error: "リクエストの形式が不正です" },
++      { status: 400 },
++    );
++  }
++
++  if (body.action === "archive") {
++    const current = await db.trip.findUnique({
++      where: {
++        id,
++      },
++    });
++
++    if (!current) {
++      return NextResponse.json(
++        { error: "便が見つかりません" },
++        { status: 404 },
++      );
++    }
++
++    if (!current.isActive || current.archivedAt) {
++      return NextResponse.json(
++        { error: "この便は既にアーカイブされています" },
++        { status: 409 },
++      );
++    }
++
++    const archived = await db.$transaction(
++      async (transaction) => {
++        const updated = await transaction.trip.update({
++          where: {
++            id,
++          },
++          data: {
++            isActive: false,
++            archivedAt: new Date(),
++            updatedById: auth.session.user.id,
++          },
++          select: tripDetailSelect,
++        });
++
++        await transaction.auditLog.create({
++          data: {
++            userId: auth.session.user.id,
++            action: "TRIP_ARCHIVED",
++            entityType: "Trip",
++            entityId: id,
++            beforeData: {
++              name: current.name,
++              code: current.code,
++              isActive: current.isActive,
++              archivedAt:
++                current.archivedAt?.toISOString() ?? null,
++            },
++            afterData: {
++              name: updated.name,
++              code: updated.code,
++              isActive: updated.isActive,
++              archivedAt:
++                updated.archivedAt?.toISOString() ?? null,
++            },
++          },
++        });
++
++        return updated;
++      },
++    );
++
++    return NextResponse.json({
++      trip: serializeTripDetail(archived),
++    });
++  }
++
++  try {
++    const current = await db.trip.findUnique({
++      where: {
++        id,
++      },
++      select: tripDetailSelect,
++    });
++
++    if (!current) {
++      return NextResponse.json(
++        { error: "便が見つかりません" },
++        { status: 404 },
++      );
++    }
++
++    if (!current.isActive || current.archivedAt) {
++      return NextResponse.json(
++        { error: "アーカイブ済みの便は編集できません" },
++        { status: 409 },
++      );
++    }
++
++    const metadata = await normalizeTripMetadata(body);
++    const schedule = await normalizeTripSchedule(
++      metadata.routeId,
++      body.stopTimes,
++    );
++
++    const updated = await db.$transaction(
++      async (transaction) => {
++        await transaction.tripStopTime.deleteMany({
++          where: {
++            tripId: id,
++          },
++        });
++
++        await transaction.trip.update({
++          where: {
++            id,
++          },
++          data: {
++            name: metadata.name,
++            code: metadata.code,
++            routeId: metadata.routeId,
++            serviceCalendarId:
++              metadata.serviceCalendarId,
++            serviceDayType:
++              metadata.serviceDayType,
++            updatedById: auth.session.user.id,
++          },
++        });
++
++        await transaction.tripStopTime.createMany({
++          data: createStopTimeData(id, schedule),
++        });
++
++        await transaction.auditLog.create({
++          data: {
++            userId: auth.session.user.id,
++            action: "TRIP_UPDATED",
++            entityType: "Trip",
++            entityId: id,
++            beforeData: {
++              name: current.name,
++              code: current.code,
++              routeId: current.routeId,
++              serviceCalendarId:
++                current.serviceCalendarId,
++              serviceDayType:
++                current.serviceDayType,
++              stopCount: current.stopTimes.length,
++            },
++            afterData: {
++              name: metadata.name,
++              code: metadata.code,
++              routeId: metadata.routeId,
++              serviceCalendarId:
++                metadata.serviceCalendarId,
++              serviceDayType:
++                metadata.serviceDayType,
++              stopCount: schedule.stopTimes.length,
++            },
++          },
++        });
++
++        return transaction.trip.findUniqueOrThrow({
++          where: {
++            id,
++          },
++          select: tripDetailSelect,
++        });
++      },
++    );
++
++    return NextResponse.json({
++      trip: serializeTripDetail(updated),
++    });
++  } catch (error) {
++    if (error instanceof TripScheduleError) {
++      return NextResponse.json(
++        { error: error.message },
++        { status: error.status },
++      );
++    }
++
++    if (isUniqueConstraintError(error)) {
++      return NextResponse.json(
++        {
++          error:
++            "同じ運行日カレンダー・運行区分・便コードの便が既に存在します",
++        },
++        { status: 409 },
++      );
++    }
++
++    throw error;
++  }
++}
+diff --git a/src/app/api/admin/trips/options/route.ts b/src/app/api/admin/trips/options/route.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..78f8e74080c23c5c4e02eac136b6d80d69c45ca0
+--- /dev/null
++++ b/src/app/api/admin/trips/options/route.ts
+@@ -0,0 +1,83 @@
++import { NextResponse } from "next/server";
++
++import { requireAdminForApi } from "../../../../../lib/auth/api";
++import { db } from "../../../../../lib/db";
++
++export const runtime = "nodejs";
++
++function formatDateOnly(value: Date): string {
++  return value.toISOString().slice(0, 10);
++}
++
++export async function GET(): Promise<NextResponse> {
++  const auth = await requireAdminForApi();
++
++  if (!auth.ok) {
++    return auth.response;
++  }
++
++  const [routes, serviceCalendars] = await Promise.all([
++    db.route.findMany({
++      where: {
++        isActive: true,
++        archivedAt: null,
++        points: {
++          some: {
++            pointKind: "STOP",
++          },
++        },
++      },
++      orderBy: [
++        { name: "asc" },
++        { version: "desc" },
++      ],
++      select: {
++        id: true,
++        name: true,
++        version: true,
++        _count: {
++          select: {
++            points: {
++              where: {
++                pointKind: "STOP",
++              },
++            },
++          },
++        },
++      },
++    }),
++    db.serviceCalendar.findMany({
++      where: {
++        isActive: true,
++        archivedAt: null,
++      },
++      orderBy: [
++        { validFrom: "desc" },
++        { name: "asc" },
++      ],
++      select: {
++        id: true,
++        name: true,
++        validFrom: true,
++        validTo: true,
++      },
++    }),
++  ]);
++
++  return NextResponse.json({
++    routes: routes.map((route) => ({
++      id: route.id,
++      name: route.name,
++      version: route.version,
++      stopCount: route._count.points,
++    })),
++    serviceCalendars: serviceCalendars.map(
++      (calendar) => ({
++        id: calendar.id,
++        name: calendar.name,
++        validFrom: formatDateOnly(calendar.validFrom),
++        validTo: formatDateOnly(calendar.validTo),
++      }),
++    ),
++  });
++}
+diff --git a/src/app/api/admin/trips/preview/route.ts b/src/app/api/admin/trips/preview/route.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..d87657810ac96319843b3d6970e8a831eec70a20
+--- /dev/null
++++ b/src/app/api/admin/trips/preview/route.ts
+@@ -0,0 +1,78 @@
++import { NextResponse } from "next/server";
++
++import { requireAdminForApi } from "../../../../../lib/auth/api";
++import { isSameOriginRequest } from "../../../../../lib/auth/request";
++import {
++  serializeSchedulePreview,
++} from "../../../../../lib/trips/trip-data";
++import {
++  normalizeTripSchedule,
++  TripScheduleError,
++} from "../../../../../lib/trips/trip-schedule";
++
++export const runtime = "nodejs";
++
++type PreviewRequest = {
++  routeId?: unknown;
++  stopTimes?: unknown;
++};
++
++export async function POST(
++  request: Request,
++): Promise<NextResponse> {
++  if (!isSameOriginRequest(request)) {
++    return NextResponse.json(
++      { error: "不正なリクエストです" },
++      { status: 403 },
++    );
++  }
++
++  const auth = await requireAdminForApi();
++
++  if (!auth.ok) {
++    return auth.response;
++  }
++
++  let body: PreviewRequest;
++
++  try {
++    body = (await request.json()) as PreviewRequest;
++  } catch {
++    return NextResponse.json(
++      { error: "リクエストの形式が不正です" },
++      { status: 400 },
++    );
++  }
++
++  const routeId =
++    typeof body.routeId === "string"
++      ? body.routeId.trim()
++      : "";
++
++  if (!routeId) {
++    return NextResponse.json(
++      { error: "完成経路を選択してください" },
++      { status: 400 },
++    );
++  }
++
++  try {
++    const schedule = await normalizeTripSchedule(
++      routeId,
++      body.stopTimes,
++    );
++
++    return NextResponse.json({
++      preview: serializeSchedulePreview(schedule),
++    });
++  } catch (error) {
++    if (error instanceof TripScheduleError) {
++      return NextResponse.json(
++        { error: error.message },
++        { status: error.status },
++      );
++    }
++
++    throw error;
++  }
++}
+diff --git a/src/app/api/admin/trips/route.ts b/src/app/api/admin/trips/route.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..8c1872c18d2ad69cc5affc29c89d71ec686a4852
+--- /dev/null
++++ b/src/app/api/admin/trips/route.ts
+@@ -0,0 +1,287 @@
++import {
++  Prisma,
++  ServiceDayType,
++} from "@prisma/client";
++import { NextResponse } from "next/server";
++
++import { requireAdminForApi } from "../../../../lib/auth/api";
++import { isSameOriginRequest } from "../../../../lib/auth/request";
++import { db } from "../../../../lib/db";
++import {
++  createStopTimeData,
++  normalizeTripMetadata,
++  serializeTripDetail,
++  tripDetailSelect,
++  type TripMetadataInput,
++} from "../../../../lib/trips/trip-data";
++import {
++  normalizeTripSchedule,
++  TripScheduleError,
++} from "../../../../lib/trips/trip-schedule";
++
++export const runtime = "nodejs";
++
++const MAX_QUERY_LENGTH = 200;
++
++type CreateTripRequest = TripMetadataInput & {
++  stopTimes?: unknown;
++};
++
++function isUniqueConstraintError(error: unknown): boolean {
++  return (
++    error instanceof Prisma.PrismaClientKnownRequestError &&
++    error.code === "P2002"
++  );
++}
++
++export async function GET(
++  request: Request,
++): Promise<NextResponse> {
++  const auth = await requireAdminForApi();
++
++  if (!auth.ok) {
++    return auth.response;
++  }
++
++  const url = new URL(request.url);
++  const query = url.searchParams.get("q")?.trim() ?? "";
++  const dayType = url.searchParams.get("serviceDayType");
++
++  if (query.length > MAX_QUERY_LENGTH) {
++    return NextResponse.json(
++      { error: "検索文字列が長すぎます" },
++      { status: 400 },
++    );
++  }
++
++  if (
++    dayType &&
++    dayType !== ServiceDayType.WEEKDAY &&
++    dayType !== ServiceDayType.SATURDAY &&
++    dayType !== ServiceDayType.HOLIDAY
++  ) {
++    return NextResponse.json(
++      { error: "運行区分が不正です" },
++      { status: 400 },
++    );
++  }
++
++  const trips = await db.trip.findMany({
++    where: {
++      isActive: true,
++      archivedAt: null,
++      ...(query
++        ? {
++            OR: [
++              {
++                name: {
++                  contains: query,
++                },
++              },
++              {
++                code: {
++                  contains: query,
++                },
++              },
++              {
++                route: {
++                  name: {
++                    contains: query,
++                  },
++                },
++              },
++            ],
++          }
++        : {}),
++      ...(dayType
++        ? {
++            serviceDayType:
++              dayType as ServiceDayType,
++          }
++        : {}),
++    },
++    orderBy: [
++      { serviceDayType: "asc" },
++      { code: "asc" },
++      { name: "asc" },
++    ],
++    take: 500,
++    select: {
++      id: true,
++      name: true,
++      code: true,
++      serviceDayType: true,
++      updatedAt: true,
++      route: {
++        select: {
++          id: true,
++          name: true,
++          version: true,
++        },
++      },
++      serviceCalendar: {
++        select: {
++          id: true,
++          name: true,
++        },
++      },
++      stopTimes: {
++        orderBy: {
++          sequence: "asc",
++        },
++        select: {
++          sequence: true,
++          arrivalSeconds: true,
++          departureSeconds: true,
++          mode: true,
++          stop: {
++            select: {
++              id: true,
++              name: true,
++            },
++          },
++        },
++      },
++    },
++  });
++
++  return NextResponse.json({
++    trips: trips.map((trip) => ({
++      id: trip.id,
++      name: trip.name,
++      code: trip.code,
++      serviceDayType: trip.serviceDayType,
++      route: trip.route,
++      serviceCalendar: trip.serviceCalendar,
++      stopCount: trip.stopTimes.length,
++      firstStop: trip.stopTimes[0]
++        ? {
++            name: trip.stopTimes[0].stop.name,
++            departureSeconds:
++              trip.stopTimes[0].departureSeconds,
++          }
++        : null,
++      lastStop: trip.stopTimes.at(-1)
++        ? {
++            name: trip.stopTimes.at(-1)!.stop.name,
++            arrivalSeconds:
++              trip.stopTimes.at(-1)!.arrivalSeconds,
++          }
++        : null,
++      updatedAt: trip.updatedAt.toISOString(),
++    })),
++  });
++}
++
++export async function POST(
++  request: Request,
++): Promise<NextResponse> {
++  if (!isSameOriginRequest(request)) {
++    return NextResponse.json(
++      { error: "不正なリクエストです" },
++      { status: 403 },
++    );
++  }
++
++  const auth = await requireAdminForApi();
++
++  if (!auth.ok) {
++    return auth.response;
++  }
++
++  let body: CreateTripRequest;
++
++  try {
++    body = (await request.json()) as CreateTripRequest;
++  } catch {
++    return NextResponse.json(
++      { error: "リクエストの形式が不正です" },
++      { status: 400 },
++    );
++  }
++
++  try {
++    const metadata = await normalizeTripMetadata(body);
++    const schedule = await normalizeTripSchedule(
++      metadata.routeId,
++      body.stopTimes,
++    );
++
++    const trip = await db.$transaction(
++      async (transaction) => {
++        const created = await transaction.trip.create({
++          data: {
++            name: metadata.name,
++            code: metadata.code,
++            routeId: metadata.routeId,
++            serviceCalendarId:
++              metadata.serviceCalendarId,
++            serviceDayType:
++              metadata.serviceDayType,
++            createdById: auth.session.user.id,
++            updatedById: auth.session.user.id,
++          },
++        });
++
++        await transaction.tripStopTime.createMany({
++          data: createStopTimeData(
++            created.id,
++            schedule,
++          ),
++        });
++
++        await transaction.auditLog.create({
++          data: {
++            userId: auth.session.user.id,
++            action: "TRIP_CREATED",
++            entityType: "Trip",
++            entityId: created.id,
++            afterData: {
++              name: created.name,
++              code: created.code,
++              routeId: created.routeId,
++              serviceCalendarId:
++                created.serviceCalendarId,
++              serviceDayType:
++                created.serviceDayType,
++              stopCount: schedule.stopTimes.length,
++            },
++          },
++        });
++
++        return transaction.trip.findUniqueOrThrow({
++          where: {
++            id: created.id,
++          },
++          select: tripDetailSelect,
++        });
++      },
++    );
++
++    return NextResponse.json(
++      {
++        trip: serializeTripDetail(trip),
++      },
++      { status: 201 },
++    );
++  } catch (error) {
++    if (error instanceof TripScheduleError) {
++      return NextResponse.json(
++        { error: error.message },
++        { status: error.status },
++      );
++    }
++
++    if (isUniqueConstraintError(error)) {
++      return NextResponse.json(
++        {
++          error:
++            "同じ運行日カレンダー・運行区分・便コードの便が既に存在します",
++        },
++        { status: 409 },
++      );
++    }
++
++    throw error;
++  }
++}
+diff --git a/src/components/admin/trip-editor.module.css b/src/components/admin/trip-editor.module.css
+new file mode 100644
+index 0000000000000000000000000000000000000000..9a88323fb44d01ccdfb6fc62e6a55bfc79fda876
+--- /dev/null
++++ b/src/components/admin/trip-editor.module.css
+@@ -0,0 +1,462 @@
++.page {
++  min-height: 100vh;
++  color: #1c2830;
++  background: #f4f7f9;
++}
++
++.header {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: 24px;
++  padding: 24px clamp(18px, 4vw, 54px);
++  border-bottom: 1px solid #d5dde2;
++  background: rgb(255 255 255 / 94%);
++  box-shadow: 0 2px 12px rgb(24 42 54 / 6%);
++}
++
++.header h1 {
++  margin: 3px 0 0;
++  font-size: clamp(1.6rem, 3vw, 2.2rem);
++}
++
++.eyebrow,
++.sectionNumber {
++  margin: 0;
++  color: #285f89;
++  font-size: 0.72rem;
++  font-weight: 900;
++  letter-spacing: 0.14em;
++}
++
++.subtitle {
++  margin: 7px 0 0;
++  color: #657580;
++  font-size: 0.9rem;
++}
++
++.headerActions {
++  display: flex;
++  align-items: center;
++  gap: 10px;
++}
++
++.userName {
++  margin-right: 5px;
++  color: #4d5d67;
++  font-size: 0.86rem;
++}
++
++.secondaryButton,
++.primaryButton,
++.previewButton,
++.searchBar button,
++.cardActions button {
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  min-height: 40px;
++  padding: 8px 14px;
++  border: 1px solid #aebbc4;
++  border-radius: 8px;
++  color: #263943;
++  background: #fff;
++  font: inherit;
++  font-size: 0.84rem;
++  font-weight: 750;
++  text-decoration: none;
++  cursor: pointer;
++}
++
++.secondaryButton:hover,
++.cardActions button:hover,
++.searchBar button:hover {
++  border-color: #768c9a;
++  background: #eef3f6;
++}
++
++.primaryButton,
++.previewButton {
++  border-color: #245d87;
++  color: #fff;
++  background: #245d87;
++}
++
++.primaryButton:hover,
++.previewButton:hover {
++  background: #194a70;
++}
++
++.primaryButton:disabled,
++.previewButton:disabled,
++.cardActions button:disabled {
++  cursor: not-allowed;
++  opacity: 0.55;
++}
++
++.successNotice,
++.errorNotice {
++  width: min(1240px, calc(100% - 40px));
++  margin: 22px auto 0;
++  padding: 14px 17px;
++  border-radius: 10px;
++  font-size: 0.88rem;
++  font-weight: 700;
++}
++
++.successNotice {
++  border: 1px solid #a9d1ba;
++  color: #1f6540;
++  background: #eef8f2;
++}
++
++.errorNotice {
++  border: 1px solid #e1b1b1;
++  color: #8b2929;
++  background: #fff1f1;
++}
++
++.content {
++  display: grid;
++  gap: 24px;
++  width: min(1240px, calc(100% - 40px));
++  margin: 0 auto;
++  padding: 28px 0 60px;
++}
++
++.editor {
++  display: grid;
++  gap: 24px;
++}
++
++.panel {
++  padding: 24px;
++  border: 1px solid #d5dee3;
++  border-radius: 14px;
++  background: #fff;
++  box-shadow: 0 8px 24px rgb(24 43 56 / 5%);
++}
++
++.panelHeading {
++  display: flex;
++  align-items: flex-start;
++  justify-content: space-between;
++  gap: 18px;
++  margin-bottom: 20px;
++}
++
++.panelHeading h2 {
++  margin: 4px 0 0;
++  font-size: 1.25rem;
++}
++
++.panelHeading p:not(.sectionNumber) {
++  max-width: 760px;
++  margin: 8px 0 0;
++  color: #687883;
++  font-size: 0.86rem;
++  line-height: 1.65;
++}
++
++.textButton {
++  border: 0;
++  color: #285f89;
++  background: transparent;
++  font: inherit;
++  font-size: 0.84rem;
++  font-weight: 750;
++  cursor: pointer;
++}
++
++.formGrid {
++  display: grid;
++  grid-template-columns: repeat(2, minmax(0, 1fr));
++  gap: 18px;
++}
++
++.field {
++  display: grid;
++  gap: 7px;
++}
++
++.field > span {
++  color: #41515b;
++  font-size: 0.8rem;
++  font-weight: 800;
++}
++
++.fullField {
++  grid-column: 1 / -1;
++}
++
++.field input,
++.field select,
++.searchBar input,
++.searchBar select,
++.stopTable input,
++.stopTable select {
++  width: 100%;
++  min-height: 42px;
++  padding: 9px 11px;
++  border: 1px solid #bdc9d0;
++  border-radius: 8px;
++  color: #1f303a;
++  background: #fff;
++  font: inherit;
++  font-size: 0.87rem;
++}
++
++.field input:focus,
++.field select:focus,
++.searchBar input:focus,
++.searchBar select:focus,
++.stopTable input:focus,
++.stopTable select:focus {
++  outline: 2px solid rgb(36 93 135 / 18%);
++  border-color: #4079a2;
++}
++
++.stopTableWrap {
++  overflow-x: auto;
++  border: 1px solid #dbe2e6;
++  border-radius: 11px;
++}
++
++.stopTable {
++  width: 100%;
++  min-width: 920px;
++  border-collapse: collapse;
++}
++
++.stopTable th,
++.stopTable td {
++  padding: 12px 10px;
++  border-bottom: 1px solid #e3e8eb;
++  text-align: left;
++  vertical-align: middle;
++}
++
++.stopTable th {
++  color: #5b6c76;
++  background: #f5f8fa;
++  font-size: 0.74rem;
++  font-weight: 850;
++}
++
++.stopTable td {
++  font-size: 0.84rem;
++}
++
++.stopTable tbody tr:last-child td {
++  border-bottom: 0;
++}
++
++.stopTable strong {
++  display: block;
++}
++
++.stopMeta {
++  display: block;
++  margin-top: 3px;
++  color: #84919a;
++  font-size: 0.72rem;
++}
++
++.sequenceCell,
++.distanceCell {
++  color: #63737d;
++  white-space: nowrap;
++}
++
++.timeInput {
++  min-width: 100px;
++  font-variant-numeric: tabular-nums;
++}
++
++.computedTime {
++  display: inline-flex;
++  min-width: 78px;
++  padding: 7px 9px;
++  border-radius: 7px;
++  color: #2f5f7f;
++  background: #eef4f7;
++  font-variant-numeric: tabular-nums;
++  font-weight: 750;
++}
++
++.saveBar {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: 20px;
++  margin-top: 20px;
++  padding-top: 18px;
++  border-top: 1px solid #e1e7ea;
++}
++
++.saveBar div {
++  display: grid;
++  gap: 3px;
++}
++
++.saveBar span {
++  color: #72808a;
++  font-size: 0.8rem;
++}
++
++.emptyState {
++  margin: 0;
++  padding: 30px 18px;
++  border: 1px dashed #cbd6dc;
++  border-radius: 10px;
++  color: #74838c;
++  background: #f8fafb;
++  text-align: center;
++}
++
++.searchBar {
++  display: grid;
++  grid-template-columns: minmax(0, 1fr) 180px auto;
++  gap: 10px;
++  margin-bottom: 18px;
++}
++
++.tripGrid {
++  display: grid;
++  grid-template-columns: repeat(2, minmax(0, 1fr));
++  gap: 16px;
++}
++
++.tripCard {
++  display: grid;
++  gap: 18px;
++  padding: 19px;
++  border: 1px solid #d6dfe4;
++  border-radius: 12px;
++  background: #fbfcfd;
++}
++
++.tripCardHeader {
++  display: flex;
++  align-items: flex-start;
++  justify-content: space-between;
++  gap: 12px;
++}
++
++.tripCardHeader h3 {
++  margin: 8px 0 4px;
++  font-size: 1.08rem;
++}
++
++.tripCardHeader code {
++  color: #5d6c75;
++  font-size: 0.78rem;
++}
++
++.tripCardHeader > span {
++  color: #71808a;
++  font-size: 0.78rem;
++  white-space: nowrap;
++}
++
++.dayBadge {
++  display: inline-flex;
++  padding: 4px 8px;
++  border-radius: 999px;
++  color: #1b5278;
++  background: #e4eff5;
++  font-size: 0.68rem;
++  font-weight: 850;
++}
++
++.tripCard dl {
++  display: grid;
++  gap: 9px;
++  margin: 0;
++}
++
++.tripCard dl > div {
++  display: grid;
++  grid-template-columns: 74px minmax(0, 1fr);
++  gap: 10px;
++}
++
++.tripCard dt {
++  color: #7a8790;
++  font-size: 0.76rem;
++}
++
++.tripCard dd {
++  margin: 0;
++  color: #344650;
++  font-size: 0.82rem;
++}
++
++.cardActions {
++  display: flex;
++  justify-content: flex-end;
++  gap: 8px;
++  padding-top: 14px;
++  border-top: 1px solid #e2e7ea;
++}
++
++.dangerButton {
++  border-color: #d4a2a2 !important;
++  color: #9a3030 !important;
++}
++
++@media (max-width: 880px) {
++  .header {
++    align-items: flex-start;
++    flex-direction: column;
++  }
++
++  .headerActions {
++    width: 100%;
++    flex-wrap: wrap;
++  }
++
++  .tripGrid {
++    grid-template-columns: 1fr;
++  }
++}
++
++@media (max-width: 680px) {
++  .header {
++    padding: 20px 16px;
++  }
++
++  .content,
++  .successNotice,
++  .errorNotice {
++    width: min(100% - 24px, 1240px);
++  }
++
++  .panel {
++    padding: 18px;
++  }
++
++  .formGrid,
++  .searchBar {
++    grid-template-columns: 1fr;
++  }
++
++  .fullField {
++    grid-column: auto;
++  }
++
++  .panelHeading,
++  .saveBar {
++    align-items: stretch;
++    flex-direction: column;
++  }
++
++  .primaryButton,
++  .previewButton {
++    width: 100%;
++  }
++
++  .userName {
++    width: 100%;
++  }
++}
+diff --git a/src/components/admin/trip-editor.tsx b/src/components/admin/trip-editor.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..891525deeb13f697a88bf9e06a11455b42e102b3
+--- /dev/null
++++ b/src/components/admin/trip-editor.tsx
+@@ -0,0 +1,1031 @@
++"use client";
++
++import Link from "next/link";
++import {
++  FormEvent,
++  useCallback,
++  useEffect,
++  useMemo,
++  useState,
++} from "react";
++
++import styles from "./trip-editor.module.css";
++
++type ServiceDayType = "WEEKDAY" | "SATURDAY" | "HOLIDAY";
++type StopTimeMode =
++  | "TIMEPOINT"
++  | "INTERPOLATED"
++  | "PASS"
++  | "SKIPPED";
++
++type RouteOption = {
++  id: string;
++  name: string;
++  version: number;
++  stopCount: number;
++};
++
++type CalendarOption = {
++  id: string;
++  name: string;
++  validFrom: string;
++  validTo: string;
++};
++
++type RouteStop = {
++  routePointId: string;
++  routeSequence: number;
++  stopId: string;
++  stopName: string;
++};
++
++type EditorStopTime = RouteStop & {
++  mode: StopTimeMode;
++  arrival: string;
++  departure: string;
++  previewArrival: string | null;
++  previewDeparture: string | null;
++  cumulativeDistanceMeters: number | null;
++};
++
++type TripSummary = {
++  id: string;
++  name: string;
++  code: string;
++  serviceDayType: ServiceDayType;
++  route: {
++    id: string;
++    name: string;
++    version: number;
++  };
++  serviceCalendar: {
++    id: string;
++    name: string;
++  };
++  stopCount: number;
++  firstStop: {
++    name: string;
++    departureSeconds: number | null;
++  } | null;
++  lastStop: {
++    name: string;
++    arrivalSeconds: number | null;
++  } | null;
++};
++
++type TripDetail = {
++  id: string;
++  name: string;
++  code: string;
++  routeId: string;
++  serviceCalendarId: string;
++  serviceDayType: ServiceDayType;
++  stopTimes: Array<{
++    routePointId: string;
++    sequence: number;
++    stopId: string;
++    stopName: string;
++    mode: StopTimeMode;
++    arrivalTime: string | null;
++    departureTime: string | null;
++    cumulativeDistanceMeters: number;
++  }>;
++};
++
++type ApiError = {
++  error?: string;
++};
++
++const DAY_TYPE_LABELS: Record<ServiceDayType, string> = {
++  WEEKDAY: "平日",
++  SATURDAY: "土曜",
++  HOLIDAY: "日祝",
++};
++
++const MODE_LABELS: Record<StopTimeMode, string> = {
++  TIMEPOINT: "時刻指定",
++  INTERPOLATED: "自動補間",
++  PASS: "通過",
++  SKIPPED: "運行対象外",
++};
++
++function errorMessage(body: ApiError, fallback: string): string {
++  return typeof body.error === "string" && body.error
++    ? body.error
++    : fallback;
++}
++
++function formatSeconds(value: number | null): string {
++  if (value === null) {
++    return "--:--";
++  }
++
++  const hours = Math.floor(value / 3600);
++  const minutes = Math.floor((value % 3600) / 60);
++  const seconds = value % 60;
++  const base = `${String(hours).padStart(2, "0")}:${String(
++    minutes,
++  ).padStart(2, "0")}`;
++
++  return seconds === 0
++    ? base
++    : `${base}:${String(seconds).padStart(2, "0")}`;
++}
++
++function createDefaultStopTimes(
++  routeStops: RouteStop[],
++): EditorStopTime[] {
++  return routeStops.map((stop, index) => ({
++    ...stop,
++    mode:
++      index === 0 || index === routeStops.length - 1
++        ? "TIMEPOINT"
++        : "INTERPOLATED",
++    arrival: "",
++    departure: "",
++    previewArrival: null,
++    previewDeparture: null,
++    cumulativeDistanceMeters: null,
++  }));
++}
++
++export function TripEditor({
++  displayName,
++}: {
++  displayName: string;
++}) {
++  const [routes, setRoutes] = useState<RouteOption[]>([]);
++  const [calendars, setCalendars] = useState<CalendarOption[]>([]);
++  const [trips, setTrips] = useState<TripSummary[]>([]);
++  const [name, setName] = useState("");
++  const [code, setCode] = useState("");
++  const [routeId, setRouteId] = useState("");
++  const [calendarId, setCalendarId] = useState("");
++  const [serviceDayType, setServiceDayType] =
++    useState<ServiceDayType>("WEEKDAY");
++  const [stopTimes, setStopTimes] = useState<EditorStopTime[]>([]);
++  const [editingTripId, setEditingTripId] = useState<string | null>(null);
++  const [query, setQuery] = useState("");
++  const [dayTypeFilter, setDayTypeFilter] = useState("");
++  const [notice, setNotice] = useState<string | null>(null);
++  const [error, setError] = useState<string | null>(null);
++  const [isLoadingOptions, setIsLoadingOptions] = useState(true);
++  const [isLoadingTrips, setIsLoadingTrips] = useState(true);
++  const [isLoadingRoute, setIsLoadingRoute] = useState(false);
++  const [isPreviewing, setIsPreviewing] = useState(false);
++  const [isSaving, setIsSaving] = useState(false);
++  const [busyTripId, setBusyTripId] = useState<string | null>(null);
++
++  const selectedRoute = useMemo(
++    () => routes.find((route) => route.id === routeId) ?? null,
++    [routeId, routes],
++  );
++
++  const loadOptions = useCallback(async () => {
++    setIsLoadingOptions(true);
++
++    try {
++      const response = await fetch("/api/admin/trips/options", {
++        cache: "no-store",
++      });
++      const body = (await response.json()) as ApiError & {
++        routes?: RouteOption[];
++        serviceCalendars?: CalendarOption[];
++      };
++
++      if (!response.ok) {
++        throw new Error(
++          errorMessage(body, "選択肢を読み込めませんでした"),
++        );
++      }
++
++      setRoutes(body.routes ?? []);
++      setCalendars(body.serviceCalendars ?? []);
++    } catch (loadError) {
++      setError(
++        loadError instanceof Error
++          ? loadError.message
++          : "選択肢を読み込めませんでした",
++      );
++    } finally {
++      setIsLoadingOptions(false);
++    }
++  }, []);
++
++  const loadTrips = useCallback(
++    async (nextQuery: string, nextDayType: string) => {
++      setIsLoadingTrips(true);
++
++      try {
++        const params = new URLSearchParams();
++
++        if (nextQuery.trim()) {
++          params.set("q", nextQuery.trim());
++        }
++
++        if (nextDayType) {
++          params.set("serviceDayType", nextDayType);
++        }
++
++        const suffix = params.size > 0 ? `?${params}` : "";
++        const response = await fetch(`/api/admin/trips${suffix}`, {
++          cache: "no-store",
++        });
++        const body = (await response.json()) as ApiError & {
++          trips?: TripSummary[];
++        };
++
++        if (!response.ok) {
++          throw new Error(
++            errorMessage(body, "便一覧を読み込めませんでした"),
++          );
++        }
++
++        setTrips(body.trips ?? []);
++      } catch (loadError) {
++        setError(
++          loadError instanceof Error
++            ? loadError.message
++            : "便一覧を読み込めませんでした",
++        );
++      } finally {
++        setIsLoadingTrips(false);
++      }
++    },
++    [],
++  );
++
++  useEffect(() => {
++    void loadOptions();
++    void loadTrips("", "");
++  }, [loadOptions, loadTrips]);
++
++  async function fetchRouteStops(
++    nextRouteId: string,
++  ): Promise<RouteStop[]> {
++    const response = await fetch(
++      `/api/admin/routes/${nextRouteId}`,
++      { cache: "no-store" },
++    );
++    const body = (await response.json()) as ApiError & {
++      route?: {
++        points: Array<{
++          id: string;
++          sequence: number;
++          pointKind: "STOP" | "WAYPOINT" | "SHAPE";
++          stopId: string | null;
++          stop: {
++            id: string;
++            name: string;
++          } | null;
++        }>;
++      };
++    };
++
++    if (!response.ok || !body.route) {
++      throw new Error(
++        errorMessage(body, "完成経路を読み込めませんでした"),
++      );
++    }
++
++    return body.route.points
++      .filter(
++        (point) =>
++          point.pointKind === "STOP" &&
++          point.stopId !== null &&
++          point.stop !== null,
++      )
++      .map((point) => ({
++        routePointId: point.id,
++        routeSequence: point.sequence,
++        stopId: point.stopId as string,
++        stopName: point.stop!.name,
++      }));
++  }
++
++  async function handleRouteChange(nextRouteId: string) {
++    setRouteId(nextRouteId);
++    setStopTimes([]);
++    setError(null);
++    setNotice(null);
++
++    if (!nextRouteId) {
++      return;
++    }
++
++    setIsLoadingRoute(true);
++
++    try {
++      const routeStops = await fetchRouteStops(nextRouteId);
++      setStopTimes(createDefaultStopTimes(routeStops));
++    } catch (routeError) {
++      setError(
++        routeError instanceof Error
++          ? routeError.message
++          : "完成経路を読み込めませんでした",
++      );
++      setRouteId("");
++    } finally {
++      setIsLoadingRoute(false);
++    }
++  }
++
++  function updateStopTime(
++    routePointIdValue: string,
++    update: Partial<EditorStopTime>,
++  ) {
++    setStopTimes((current) =>
++      current.map((item) => ({
++        ...item,
++        ...(item.routePointId === routePointIdValue
++          ? update
++          : {}),
++        previewArrival: null,
++        previewDeparture: null,
++        cumulativeDistanceMeters: null,
++      })),
++    );
++    setNotice(null);
++  }
++
++  function buildStopTimePayload() {
++    return stopTimes.map((item) => ({
++      routePointId: item.routePointId,
++      mode: item.mode,
++      arrivalSeconds:
++        item.mode === "TIMEPOINT" ? item.arrival : null,
++      departureSeconds:
++        item.mode === "TIMEPOINT" ? item.departure : null,
++    }));
++  }
++
++  async function previewSchedule(): Promise<boolean> {
++    if (!routeId) {
++      setError("完成経路を選択してください");
++      return false;
++    }
++
++    setIsPreviewing(true);
++    setError(null);
++    setNotice(null);
++
++    try {
++      const response = await fetch("/api/admin/trips/preview", {
++        method: "POST",
++        headers: {
++          "Content-Type": "application/json",
++        },
++        body: JSON.stringify({
++          routeId,
++          stopTimes: buildStopTimePayload(),
++        }),
++      });
++      const body = (await response.json()) as ApiError & {
++        preview?: {
++          stopTimes: Array<{
++            routePointId: string;
++            arrivalTime: string | null;
++            departureTime: string | null;
++            cumulativeDistanceMeters: number;
++          }>;
++        };
++      };
++
++      if (!response.ok || !body.preview) {
++        throw new Error(
++          errorMessage(body, "時刻を補間できませんでした"),
++        );
++      }
++
++      const previewMap = new Map(
++        body.preview.stopTimes.map((item) => [
++          item.routePointId,
++          item,
++        ]),
++      );
++
++      setStopTimes((current) =>
++        current.map((item) => {
++          const preview = previewMap.get(item.routePointId);
++
++          return preview
++            ? {
++                ...item,
++                previewArrival: preview.arrivalTime,
++                previewDeparture: preview.departureTime,
++                cumulativeDistanceMeters:
++                  preview.cumulativeDistanceMeters,
++              }
++            : item;
++        }),
++      );
++      setNotice("停留所間の経路距離に基づいて時刻を補間しました");
++      return true;
++    } catch (previewError) {
++      setError(
++        previewError instanceof Error
++          ? previewError.message
++          : "時刻を補間できませんでした",
++      );
++      return false;
++    } finally {
++      setIsPreviewing(false);
++    }
++  }
++
++  function clearEditor() {
++    setEditingTripId(null);
++    setName("");
++    setCode("");
++    setRouteId("");
++    setCalendarId("");
++    setServiceDayType("WEEKDAY");
++    setStopTimes([]);
++    setNotice(null);
++    setError(null);
++  }
++
++  async function saveTrip(event: FormEvent<HTMLFormElement>) {
++    event.preventDefault();
++    setError(null);
++    setNotice(null);
++
++    if (!name.trim() || !code.trim()) {
++      setError("便名と便コードを入力してください");
++      return;
++    }
++
++    if (!calendarId || !routeId) {
++      setError("運行日カレンダーと完成経路を選択してください");
++      return;
++    }
++
++    const previewSucceeded = await previewSchedule();
++
++    if (!previewSucceeded) {
++      return;
++    }
++
++    setIsSaving(true);
++
++    try {
++      const isEditing = editingTripId !== null;
++      const response = await fetch(
++        isEditing
++          ? `/api/admin/trips/${editingTripId}`
++          : "/api/admin/trips",
++        {
++          method: isEditing ? "PATCH" : "POST",
++          headers: {
++            "Content-Type": "application/json",
++          },
++          body: JSON.stringify({
++            name: name.trim(),
++            code: code.trim(),
++            routeId,
++            serviceCalendarId: calendarId,
++            serviceDayType,
++            stopTimes: buildStopTimePayload(),
++          }),
++        },
++      );
++      const body = (await response.json()) as ApiError;
++
++      if (!response.ok) {
++        throw new Error(
++          errorMessage(body, "便を保存できませんでした"),
++        );
++      }
++
++      const savedName = name.trim();
++      clearEditor();
++      setNotice(
++        `便「${savedName}」を${isEditing ? "更新" : "登録"}しました`,
++      );
++      await loadTrips(query, dayTypeFilter);
++    } catch (saveError) {
++      setError(
++        saveError instanceof Error
++          ? saveError.message
++          : "便を保存できませんでした",
++      );
++    } finally {
++      setIsSaving(false);
++    }
++  }
++
++  async function startEditing(tripIdValue: string) {
++    setBusyTripId(tripIdValue);
++    setError(null);
++    setNotice(null);
++
++    try {
++      const response = await fetch(
++        `/api/admin/trips/${tripIdValue}`,
++        { cache: "no-store" },
++      );
++      const body = (await response.json()) as ApiError & {
++        trip?: TripDetail;
++      };
++
++      if (!response.ok || !body.trip) {
++        throw new Error(
++          errorMessage(body, "便を読み込めませんでした"),
++        );
++      }
++
++      const trip = body.trip;
++      const routeStops = await fetchRouteStops(trip.routeId);
++      const detailMap = new Map(
++        trip.stopTimes.map((item) => [
++          item.routePointId,
++          item,
++        ]),
++      );
++
++      setEditingTripId(trip.id);
++      setName(trip.name);
++      setCode(trip.code);
++      setRouteId(trip.routeId);
++      setCalendarId(trip.serviceCalendarId);
++      setServiceDayType(trip.serviceDayType);
++      setStopTimes(
++        routeStops.map((routeStop) => {
++          const detail = detailMap.get(routeStop.routePointId);
++
++          if (!detail) {
++            throw new Error(
++              "保存済みの停留所時刻と完成経路が一致しません",
++            );
++          }
++
++          return {
++            ...routeStop,
++            mode: detail.mode,
++            arrival:
++              detail.mode === "TIMEPOINT"
++                ? detail.arrivalTime ?? ""
++                : "",
++            departure:
++              detail.mode === "TIMEPOINT"
++                ? detail.departureTime ?? ""
++                : "",
++            previewArrival: detail.arrivalTime,
++            previewDeparture: detail.departureTime,
++            cumulativeDistanceMeters:
++              detail.cumulativeDistanceMeters,
++          };
++        }),
++      );
++      window.scrollTo({ top: 0, behavior: "smooth" });
++    } catch (editError) {
++      setError(
++        editError instanceof Error
++          ? editError.message
++          : "便を読み込めませんでした",
++      );
++    } finally {
++      setBusyTripId(null);
++    }
++  }
++
++  async function archiveTrip(trip: TripSummary) {
++    if (
++      !window.confirm(
++        `便「${trip.name}」をアーカイブしますか？`,
++      )
++    ) {
++      return;
++    }
++
++    setBusyTripId(trip.id);
++    setError(null);
++    setNotice(null);
++
++    try {
++      const response = await fetch(
++        `/api/admin/trips/${trip.id}`,
++        {
++          method: "PATCH",
++          headers: {
++            "Content-Type": "application/json",
++          },
++          body: JSON.stringify({
++            action: "archive",
++          }),
++        },
++      );
++      const body = (await response.json()) as ApiError;
++
++      if (!response.ok) {
++        throw new Error(
++          errorMessage(body, "便をアーカイブできませんでした"),
++        );
++      }
++
++      if (editingTripId === trip.id) {
++        clearEditor();
++      }
++
++      setNotice(`便「${trip.name}」をアーカイブしました`);
++      await loadTrips(query, dayTypeFilter);
++    } catch (archiveError) {
++      setError(
++        archiveError instanceof Error
++          ? archiveError.message
++          : "便をアーカイブできませんでした",
++      );
++    } finally {
++      setBusyTripId(null);
++    }
++  }
++
++  return (
++    <main className={styles.page}>
++      <header className={styles.header}>
++        <div>
++          <p className={styles.eyebrow}>ADMIN</p>
++          <h1>便・停留所時刻管理</h1>
++          <p className={styles.subtitle}>
++            完成経路上の停留所へ時刻を設定し、未入力区間を経路距離で補間します。
++          </p>
++        </div>
++        <div className={styles.headerActions}>
++          <span className={styles.userName}>{displayName}</span>
++          <Link href="/admin" className={styles.secondaryButton}>
++            管理画面へ戻る
++          </Link>
++          <Link href="/" className={styles.secondaryButton}>
++            地図へ戻る
++          </Link>
++        </div>
++      </header>
++
++      {(notice || error) && (
++        <div
++          className={error ? styles.errorNotice : styles.successNotice}
++          role="status"
++        >
++          {error ?? notice}
++        </div>
++      )}
++
++      <div className={styles.content}>
++        <form className={styles.editor} onSubmit={saveTrip}>
++          <section className={styles.panel}>
++            <div className={styles.panelHeading}>
++              <div>
++                <p className={styles.sectionNumber}>01</p>
++                <h2>便の基本情報</h2>
++              </div>
++              {editingTripId && (
++                <button
++                  type="button"
++                  className={styles.textButton}
++                  onClick={clearEditor}
++                >
++                  編集を中止
++                </button>
++              )}
++            </div>
++
++            <div className={styles.formGrid}>
++              <label className={styles.field}>
++                <span>便名</span>
++                <input
++                  value={name}
++                  onChange={(event) => setName(event.target.value)}
++                  maxLength={200}
++                  placeholder="例：駅前 08:00発"
++                />
++              </label>
++              <label className={styles.field}>
++                <span>便コード</span>
++                <input
++                  value={code}
++                  onChange={(event) => setCode(event.target.value)}
++                  maxLength={80}
++                  placeholder="例：WD-0800-01"
++                />
++              </label>
++              <label className={styles.field}>
++                <span>運行日カレンダー</span>
++                <select
++                  value={calendarId}
++                  onChange={(event) => setCalendarId(event.target.value)}
++                  disabled={isLoadingOptions}
++                >
++                  <option value="">選択してください</option>
++                  {calendars.map((calendar) => (
++                    <option key={calendar.id} value={calendar.id}>
++                      {calendar.name}（{calendar.validFrom}〜{calendar.validTo}）
++                    </option>
++                  ))}
++                </select>
++              </label>
++              <label className={styles.field}>
++                <span>運行区分</span>
++                <select
++                  value={serviceDayType}
++                  onChange={(event) =>
++                    setServiceDayType(event.target.value as ServiceDayType)
++                  }
++                >
++                  {Object.entries(DAY_TYPE_LABELS).map(([value, label]) => (
++                    <option key={value} value={value}>
++                      {label}
++                    </option>
++                  ))}
++                </select>
++              </label>
++              <label className={`${styles.field} ${styles.fullField}`}>
++                <span>完成経路</span>
++                <select
++                  value={routeId}
++                  onChange={(event) => void handleRouteChange(event.target.value)}
++                  disabled={isLoadingOptions || isLoadingRoute}
++                >
++                  <option value="">選択してください</option>
++                  {routes.map((route) => (
++                    <option key={route.id} value={route.id}>
++                      {route.name} v{route.version}（停留所{route.stopCount}件）
++                    </option>
++                  ))}
++                </select>
++              </label>
++            </div>
++          </section>
++
++          <section className={styles.panel}>
++            <div className={styles.panelHeading}>
++              <div>
++                <p className={styles.sectionNumber}>02</p>
++                <h2>停留所時刻</h2>
++                <p>
++                  主要停留所を「時刻指定」にし、その間を自動補間します。時刻は47:59:59まで入力できます。
++                </p>
++              </div>
++              <button
++                type="button"
++                className={styles.previewButton}
++                onClick={() => void previewSchedule()}
++                disabled={
++                  isPreviewing ||
++                  isSaving ||
++                  stopTimes.length < 2
++                }
++              >
++                {isPreviewing ? "計算中" : "補間を計算"}
++              </button>
++            </div>
++
++            {isLoadingRoute ? (
++              <p className={styles.emptyState}>完成経路を読み込んでいます。</p>
++            ) : stopTimes.length === 0 ? (
++              <p className={styles.emptyState}>完成経路を選択してください。</p>
++            ) : (
++              <div className={styles.stopTableWrap}>
++                <table className={styles.stopTable}>
++                  <thead>
++                    <tr>
++                      <th>順序</th>
++                      <th>停留所</th>
++                      <th>扱い</th>
++                      <th>到着</th>
++                      <th>発車</th>
++                      <th>経路距離</th>
++                    </tr>
++                  </thead>
++                  <tbody>
++                    {stopTimes.map((item, index) => {
++                      const endpoint =
++                        index === 0 || index === stopTimes.length - 1;
++                      const showsInput = item.mode === "TIMEPOINT";
++
++                      return (
++                        <tr key={item.routePointId}>
++                          <td className={styles.sequenceCell}>{index + 1}</td>
++                          <td>
++                            <strong>{item.stopName}</strong>
++                            <span className={styles.stopMeta}>
++                              経路点 {item.routeSequence + 1}
++                            </span>
++                          </td>
++                          <td>
++                            <select
++                              value={item.mode}
++                              disabled={endpoint}
++                              onChange={(event) =>
++                                updateStopTime(item.routePointId, {
++                                  mode: event.target.value as StopTimeMode,
++                                  arrival: "",
++                                  departure: "",
++                                })
++                              }
++                              aria-label={`${item.stopName}の扱い`}
++                            >
++                              {Object.entries(MODE_LABELS).map(([value, label]) => (
++                                <option key={value} value={value}>
++                                  {label}
++                                </option>
++                              ))}
++                            </select>
++                          </td>
++                          <td>
++                            {showsInput ? (
++                              <input
++                                className={styles.timeInput}
++                                value={item.arrival}
++                                onChange={(event) =>
++                                  updateStopTime(item.routePointId, {
++                                    arrival: event.target.value,
++                                  })
++                                }
++                                placeholder="08:00"
++                                inputMode="numeric"
++                              />
++                            ) : (
++                              <span className={styles.computedTime}>
++                                {item.mode === "SKIPPED"
++                                  ? "—"
++                                  : item.previewArrival ?? "未計算"}
++                              </span>
++                            )}
++                          </td>
++                          <td>
++                            {showsInput ? (
++                              <input
++                                className={styles.timeInput}
++                                value={item.departure}
++                                onChange={(event) =>
++                                  updateStopTime(item.routePointId, {
++                                    departure: event.target.value,
++                                  })
++                                }
++                                placeholder="08:00"
++                                inputMode="numeric"
++                              />
++                            ) : (
++                              <span className={styles.computedTime}>
++                                {item.mode === "SKIPPED"
++                                  ? "—"
++                                  : item.previewDeparture ?? "未計算"}
++                              </span>
++                            )}
++                          </td>
++                          <td className={styles.distanceCell}>
++                            {item.cumulativeDistanceMeters === null
++                              ? "—"
++                              : `${(
++                                  item.cumulativeDistanceMeters / 1000
++                                ).toFixed(2)} km`}
++                          </td>
++                        </tr>
++                      );
++                    })}
++                  </tbody>
++                </table>
++              </div>
++            )}
++
++            <div className={styles.saveBar}>
++              <div>
++                <strong>
++                  {editingTripId ? "便を更新" : "便を新規登録"}
++                </strong>
++                <span>
++                  {selectedRoute
++                    ? `${selectedRoute.name} v${selectedRoute.version}`
++                    : "完成経路未選択"}
++                </span>
++              </div>
++              <button
++                type="submit"
++                className={styles.primaryButton}
++                disabled={
++                  isSaving ||
++                  isPreviewing ||
++                  isLoadingRoute ||
++                  stopTimes.length < 2
++                }
++              >
++                {isSaving
++                  ? "保存中"
++                  : editingTripId
++                    ? "便を更新"
++                    : "便を登録"}
++              </button>
++            </div>
++          </section>
++        </form>
++
++        <section className={styles.panel}>
++          <div className={styles.panelHeading}>
++            <div>
++              <p className={styles.sectionNumber}>03</p>
++              <h2>登録済みの便</h2>
++            </div>
++          </div>
++
++          <form
++            className={styles.searchBar}
++            onSubmit={(event) => {
++              event.preventDefault();
++              void loadTrips(query, dayTypeFilter);
++            }}
++          >
++            <input
++              value={query}
++              onChange={(event) => setQuery(event.target.value)}
++              placeholder="便名・便コード・経路名で検索"
++            />
++            <select
++              value={dayTypeFilter}
++              onChange={(event) => setDayTypeFilter(event.target.value)}
++            >
++              <option value="">全運行区分</option>
++              {Object.entries(DAY_TYPE_LABELS).map(([value, label]) => (
++                <option key={value} value={value}>
++                  {label}
++                </option>
++              ))}
++            </select>
++            <button type="submit">検索</button>
++          </form>
++
++          {isLoadingTrips ? (
++            <p className={styles.emptyState}>便一覧を読み込んでいます。</p>
++          ) : trips.length === 0 ? (
++            <p className={styles.emptyState}>条件に一致する便はありません。</p>
++          ) : (
++            <div className={styles.tripGrid}>
++              {trips.map((trip) => (
++                <article key={trip.id} className={styles.tripCard}>
++                  <div className={styles.tripCardHeader}>
++                    <div>
++                      <span className={styles.dayBadge}>
++                        {DAY_TYPE_LABELS[trip.serviceDayType]}
++                      </span>
++                      <h3>{trip.name}</h3>
++                      <code>{trip.code}</code>
++                    </div>
++                    <span>{trip.stopCount}停留所</span>
++                  </div>
++                  <dl>
++                    <div>
++                      <dt>完成経路</dt>
++                      <dd>
++                        {trip.route.name} v{trip.route.version}
++                      </dd>
++                    </div>
++                    <div>
++                      <dt>運行日</dt>
++                      <dd>{trip.serviceCalendar.name}</dd>
++                    </div>
++                    <div>
++                      <dt>区間</dt>
++                      <dd>
++                        {trip.firstStop?.name ?? "—"}
++                        <span> → </span>
++                        {trip.lastStop?.name ?? "—"}
++                      </dd>
++                    </div>
++                    <div>
++                      <dt>時刻</dt>
++                      <dd>
++                        {formatSeconds(
++                          trip.firstStop?.departureSeconds ?? null,
++                        )}
++                        <span> → </span>
++                        {formatSeconds(
++                          trip.lastStop?.arrivalSeconds ?? null,
++                        )}
++                      </dd>
++                    </div>
++                  </dl>
++                  <div className={styles.cardActions}>
++                    <button
++                      type="button"
++                      onClick={() => void startEditing(trip.id)}
++                      disabled={busyTripId !== null}
++                    >
++                      {busyTripId === trip.id ? "読込中" : "編集"}
++                    </button>
++                    <button
++                      type="button"
++                      className={styles.dangerButton}
++                      onClick={() => void archiveTrip(trip)}
++                      disabled={busyTripId !== null}
++                    >
++                      アーカイブ
++                    </button>
++                  </div>
++                </article>
++              ))}
++            </div>
++          )}
++        </section>
++      </div>
++    </main>
++  );
++}
+diff --git a/src/lib/trips/trip-data.ts b/src/lib/trips/trip-data.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..684c1c5730593b8b3fd5556b0a082cac399d213e
+--- /dev/null
++++ b/src/lib/trips/trip-data.ts
+@@ -0,0 +1,280 @@
++import {
++  Prisma,
++  ServiceDayType,
++  StopTimeMode,
++} from "@prisma/client";
++
++import { db } from "../db";
++import {
++  formatServiceSeconds,
++  type NormalizedTripSchedule,
++  TripScheduleError,
++} from "./trip-schedule";
++
++export const MAX_TRIP_NAME_LENGTH = 200;
++export const MAX_TRIP_CODE_LENGTH = 80;
++
++export type TripMetadataInput = {
++  name?: unknown;
++  code?: unknown;
++  routeId?: unknown;
++  serviceCalendarId?: unknown;
++  serviceDayType?: unknown;
++};
++
++export type NormalizedTripMetadata = {
++  name: string;
++  code: string;
++  routeId: string;
++  serviceCalendarId: string;
++  serviceDayType: ServiceDayType;
++};
++
++export const tripDetailSelect = {
++  id: true,
++  name: true,
++  code: true,
++  routeId: true,
++  serviceCalendarId: true,
++  serviceDayType: true,
++  isActive: true,
++  archivedAt: true,
++  createdAt: true,
++  updatedAt: true,
++  route: {
++    select: {
++      id: true,
++      name: true,
++      version: true,
++      isActive: true,
++      archivedAt: true,
++    },
++  },
++  serviceCalendar: {
++    select: {
++      id: true,
++      name: true,
++      validFrom: true,
++      validTo: true,
++      isActive: true,
++      archivedAt: true,
++    },
++  },
++  stopTimes: {
++    orderBy: {
++      sequence: "asc" as const,
++    },
++    select: {
++      id: true,
++      routePointId: true,
++      sequence: true,
++      stopId: true,
++      mode: true,
++      arrivalSeconds: true,
++      departureSeconds: true,
++      cumulativeDistanceMeters: true,
++      stop: {
++        select: {
++          id: true,
++          name: true,
++        },
++      },
++    },
++  },
++} satisfies Prisma.TripSelect;
++
++export type TripDetailRecord = Prisma.TripGetPayload<{
++  select: typeof tripDetailSelect;
++}>;
++
++export function isTripServiceDayType(
++  value: unknown,
++): value is ServiceDayType {
++  return (
++    value === ServiceDayType.WEEKDAY ||
++    value === ServiceDayType.SATURDAY ||
++    value === ServiceDayType.HOLIDAY
++  );
++}
++
++export async function normalizeTripMetadata(
++  input: TripMetadataInput,
++): Promise<NormalizedTripMetadata> {
++  const name =
++    typeof input.name === "string"
++      ? input.name.trim()
++      : "";
++  const code =
++    typeof input.code === "string"
++      ? input.code.trim()
++      : "";
++  const routeId =
++    typeof input.routeId === "string"
++      ? input.routeId.trim()
++      : "";
++  const serviceCalendarId =
++    typeof input.serviceCalendarId === "string"
++      ? input.serviceCalendarId.trim()
++      : "";
++
++  if (
++    name.length < 1 ||
++    name.length > MAX_TRIP_NAME_LENGTH
++  ) {
++    throw new TripScheduleError(
++      `便名は1文字以上${MAX_TRIP_NAME_LENGTH}文字以下にしてください`,
++    );
++  }
++
++  if (
++    code.length < 1 ||
++    code.length > MAX_TRIP_CODE_LENGTH
++  ) {
++    throw new TripScheduleError(
++      `便コードは1文字以上${MAX_TRIP_CODE_LENGTH}文字以下にしてください`,
++    );
++  }
++
++  if (!routeId) {
++    throw new TripScheduleError(
++      "完成経路を選択してください",
++    );
++  }
++
++  if (!serviceCalendarId) {
++    throw new TripScheduleError(
++      "運行日カレンダーを選択してください",
++    );
++  }
++
++  if (!isTripServiceDayType(input.serviceDayType)) {
++    throw new TripScheduleError(
++      "便の運行区分は平日・土曜・日祝から選択してください",
++    );
++  }
++
++  const calendar = await db.serviceCalendar.findFirst({
++    where: {
++      id: serviceCalendarId,
++      isActive: true,
++      archivedAt: null,
++    },
++    select: {
++      id: true,
++    },
++  });
++
++  if (!calendar) {
++    throw new TripScheduleError(
++      "運行日カレンダーが見つかりません",
++      404,
++    );
++  }
++
++  return {
++    name,
++    code,
++    routeId,
++    serviceCalendarId,
++    serviceDayType: input.serviceDayType,
++  };
++}
++
++export function createStopTimeData(
++  tripId: string,
++  schedule: NormalizedTripSchedule,
++) {
++  return schedule.stopTimes.map((item) => ({
++    tripId,
++    routePointId: item.routePointId,
++    sequence: item.sequence,
++    stopId: item.stopId,
++    mode: item.mode,
++    arrivalSeconds: item.arrivalSeconds,
++    departureSeconds: item.departureSeconds,
++    cumulativeDistanceMeters:
++      item.cumulativeDistanceMeters,
++  }));
++}
++
++function formatDateOnly(value: Date): string {
++  return value.toISOString().slice(0, 10);
++}
++
++export function serializeTripDetail(
++  trip: TripDetailRecord,
++) {
++  return {
++    id: trip.id,
++    name: trip.name,
++    code: trip.code,
++    routeId: trip.routeId,
++    serviceCalendarId: trip.serviceCalendarId,
++    serviceDayType: trip.serviceDayType,
++    isActive: trip.isActive,
++    archivedAt:
++      trip.archivedAt?.toISOString() ?? null,
++    createdAt: trip.createdAt.toISOString(),
++    updatedAt: trip.updatedAt.toISOString(),
++    route: {
++      id: trip.route.id,
++      name: trip.route.name,
++      version: trip.route.version,
++      isActive: trip.route.isActive,
++      archivedAt:
++        trip.route.archivedAt?.toISOString() ?? null,
++    },
++    serviceCalendar: {
++      id: trip.serviceCalendar.id,
++      name: trip.serviceCalendar.name,
++      validFrom: formatDateOnly(
++        trip.serviceCalendar.validFrom,
++      ),
++      validTo: formatDateOnly(
++        trip.serviceCalendar.validTo,
++      ),
++      isActive: trip.serviceCalendar.isActive,
++      archivedAt:
++        trip.serviceCalendar.archivedAt?.toISOString() ??
++        null,
++    },
++    stopTimes: trip.stopTimes.map((item) => ({
++      id: item.id,
++      routePointId: item.routePointId,
++      sequence: item.sequence,
++      stopId: item.stopId,
++      stopName: item.stop.name,
++      mode: item.mode,
++      arrivalSeconds: item.arrivalSeconds,
++      departureSeconds: item.departureSeconds,
++      arrivalTime: formatServiceSeconds(
++        item.arrivalSeconds,
++      ),
++      departureTime: formatServiceSeconds(
++        item.departureSeconds,
++      ),
++      cumulativeDistanceMeters:
++        item.cumulativeDistanceMeters,
++    })),
++  };
++}
++
++export function serializeSchedulePreview(
++  schedule: NormalizedTripSchedule,
++) {
++  return {
++    route: schedule.route,
++    stopTimes: schedule.stopTimes.map((item) => ({
++      ...item,
++      arrivalTime: formatServiceSeconds(
++        item.arrivalSeconds,
++      ),
++      departureTime: formatServiceSeconds(
++        item.departureSeconds,
++      ),
++      isInterpolated:
++        item.mode === StopTimeMode.INTERPOLATED ||
++        item.mode === StopTimeMode.PASS,
++    })),
++  };
++}
+diff --git a/src/lib/trips/trip-schedule.ts b/src/lib/trips/trip-schedule.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..8773599fb62d1846ad9e52d334b3a76cbb117e42
+--- /dev/null
++++ b/src/lib/trips/trip-schedule.ts
+@@ -0,0 +1,457 @@
++import {
++  RoutePointKind,
++  StopTimeMode,
++} from "@prisma/client";
++
++import { db } from "../db";
++
++const MAX_SERVICE_SECONDS = 48 * 60 * 60 - 1;
++
++export type TripStopTimeInput = {
++  routePointId?: unknown;
++  mode?: unknown;
++  arrivalSeconds?: unknown;
++  departureSeconds?: unknown;
++};
++
++export type NormalizedTripStopTime = {
++  routePointId: string;
++  sequence: number;
++  stopId: string;
++  stopName: string;
++  mode: StopTimeMode;
++  arrivalSeconds: number | null;
++  departureSeconds: number | null;
++  cumulativeDistanceMeters: number;
++};
++
++export type NormalizedTripSchedule = {
++  route: {
++    id: string;
++    name: string;
++    version: number;
++  };
++  stopTimes: NormalizedTripStopTime[];
++};
++
++export class TripScheduleError extends Error {
++  readonly status: number;
++
++  constructor(message: string, status = 400) {
++    super(message);
++    this.name = "TripScheduleError";
++    this.status = status;
++  }
++}
++
++function isStopTimeMode(value: unknown): value is StopTimeMode {
++  return (
++    typeof value === "string" &&
++    Object.values(StopTimeMode).includes(
++      value as StopTimeMode,
++    )
++  );
++}
++
++export function parseServiceSeconds(
++  value: unknown,
++): number | null {
++  if (typeof value === "number") {
++    return Number.isInteger(value) &&
++      value >= 0 &&
++      value <= MAX_SERVICE_SECONDS
++      ? value
++      : null;
++  }
++
++  if (typeof value !== "string") {
++    return null;
++  }
++
++  const match = value
++    .trim()
++    .match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
++
++  if (!match) {
++    return null;
++  }
++
++  const hours = Number(match[1]);
++  const minutes = Number(match[2]);
++  const seconds = Number(match[3] ?? "0");
++
++  if (
++    hours > 47 ||
++    minutes > 59 ||
++    seconds > 59
++  ) {
++    return null;
++  }
++
++  return hours * 3600 + minutes * 60 + seconds;
++}
++
++export function formatServiceSeconds(
++  value: number | null,
++): string | null {
++  if (value === null) {
++    return null;
++  }
++
++  const hours = Math.floor(value / 3600);
++  const minutes = Math.floor((value % 3600) / 60);
++  const seconds = value % 60;
++
++  const base = `${String(hours).padStart(2, "0")}:${String(
++    minutes,
++  ).padStart(2, "0")}`;
++
++  return seconds === 0
++    ? base
++    : `${base}:${String(seconds).padStart(2, "0")}`;
++}
++
++function toRadians(value: number): number {
++  return (value * Math.PI) / 180;
++}
++
++function distanceMeters(
++  from: { latitude: number; longitude: number },
++  to: { latitude: number; longitude: number },
++): number {
++  const earthRadiusMeters = 6_371_000;
++  const latitudeDelta = toRadians(
++    to.latitude - from.latitude,
++  );
++  const longitudeDelta = toRadians(
++    to.longitude - from.longitude,
++  );
++  const fromLatitude = toRadians(from.latitude);
++  const toLatitude = toRadians(to.latitude);
++
++  const haversine =
++    Math.sin(latitudeDelta / 2) ** 2 +
++    Math.cos(fromLatitude) *
++      Math.cos(toLatitude) *
++      Math.sin(longitudeDelta / 2) ** 2;
++
++  return (
++    2 *
++    earthRadiusMeters *
++    Math.atan2(
++      Math.sqrt(haversine),
++      Math.sqrt(1 - haversine),
++    )
++  );
++}
++
++export async function normalizeTripSchedule(
++  routeId: string,
++  input: unknown,
++): Promise<NormalizedTripSchedule> {
++  if (!Array.isArray(input)) {
++    throw new TripScheduleError(
++      "停留所時刻を配列で指定してください",
++    );
++  }
++
++  const route = await db.route.findFirst({
++    where: {
++      id: routeId,
++      isActive: true,
++      archivedAt: null,
++    },
++    select: {
++      id: true,
++      name: true,
++      version: true,
++      points: {
++        orderBy: {
++          sequence: "asc",
++        },
++        select: {
++          id: true,
++          sequence: true,
++          pointKind: true,
++          latitude: true,
++          longitude: true,
++          stopId: true,
++          stop: {
++            select: {
++              id: true,
++              name: true,
++              isActive: true,
++              archivedAt: true,
++            },
++          },
++        },
++      },
++    },
++  });
++
++  if (!route) {
++    throw new TripScheduleError(
++      "完成経路が見つかりません",
++      404,
++    );
++  }
++
++  if (route.points.length < 2) {
++    throw new TripScheduleError(
++      "完成経路に経路点が不足しています",
++      409,
++    );
++  }
++
++  let cumulativeDistance = 0;
++  const cumulativeByRoutePointId = new Map<string, number>();
++
++  route.points.forEach((point, index) => {
++    if (index > 0) {
++      const previous = route.points[index - 1];
++      cumulativeDistance += distanceMeters(
++        {
++          latitude: Number(previous.latitude.toString()),
++          longitude: Number(previous.longitude.toString()),
++        },
++        {
++          latitude: Number(point.latitude.toString()),
++          longitude: Number(point.longitude.toString()),
++        },
++      );
++    }
++
++    cumulativeByRoutePointId.set(
++      point.id,
++      Math.round(cumulativeDistance),
++    );
++  });
++
++  const routeStops = route.points.filter(
++    (point) => point.pointKind === RoutePointKind.STOP,
++  );
++
++  if (routeStops.length < 2) {
++    throw new TripScheduleError(
++      "完成経路には停留所が2件以上必要です",
++      409,
++    );
++  }
++
++  if (input.length !== routeStops.length) {
++    throw new TripScheduleError(
++      "完成経路の停留所数と停留所時刻数が一致しません",
++    );
++  }
++
++  const inputMap = new Map<string, TripStopTimeInput>();
++
++  input.forEach((raw, index) => {
++    if (
++      typeof raw !== "object" ||
++      raw === null ||
++      Array.isArray(raw)
++    ) {
++      throw new TripScheduleError(
++        `停留所時刻${index + 1}の形式が不正です`,
++      );
++    }
++
++    const item = raw as TripStopTimeInput;
++
++    if (
++      typeof item.routePointId !== "string" ||
++      item.routePointId.trim() === ""
++    ) {
++      throw new TripScheduleError(
++        `停留所時刻${index + 1}には経路点IDが必要です`,
++      );
++    }
++
++    const routePointId = item.routePointId.trim();
++
++    if (inputMap.has(routePointId)) {
++      throw new TripScheduleError(
++        "同じ経路停留所が複数回指定されています",
++      );
++    }
++
++    inputMap.set(routePointId, item);
++  });
++
++  const normalized = routeStops.map((point, index) => {
++    if (
++      !point.stopId ||
++      !point.stop ||
++      !point.stop.isActive ||
++      point.stop.archivedAt
++    ) {
++      throw new TripScheduleError(
++        `経路内の停留所${index + 1}が無効です`,
++        409,
++      );
++    }
++
++    const item = inputMap.get(point.id);
++
++    if (!item) {
++      throw new TripScheduleError(
++        `経路内の停留所「${point.stop.name}」の時刻設定がありません`,
++      );
++    }
++
++    if (!isStopTimeMode(item.mode)) {
++      throw new TripScheduleError(
++        `停留所「${point.stop.name}」の設定種別が不正です`,
++      );
++    }
++
++    let arrivalSeconds: number | null = null;
++    let departureSeconds: number | null = null;
++
++    if (item.mode === StopTimeMode.TIMEPOINT) {
++      arrivalSeconds = parseServiceSeconds(
++        item.arrivalSeconds,
++      );
++      departureSeconds = parseServiceSeconds(
++        item.departureSeconds,
++      );
++
++      if (
++        arrivalSeconds === null ||
++        departureSeconds === null
++      ) {
++        throw new TripScheduleError(
++          `停留所「${point.stop.name}」の到着・発車時刻を00:00〜47:59:59で入力してください`,
++        );
++      }
++
++      if (arrivalSeconds > departureSeconds) {
++        throw new TripScheduleError(
++          `停留所「${point.stop.name}」は到着時刻を発車時刻以前にしてください`,
++        );
++      }
++    }
++
++    return {
++      routePointId: point.id,
++      sequence: index,
++      stopId: point.stopId,
++      stopName: point.stop.name,
++      mode: item.mode,
++      arrivalSeconds,
++      departureSeconds,
++      cumulativeDistanceMeters:
++        cumulativeByRoutePointId.get(point.id) ?? 0,
++    } satisfies NormalizedTripStopTime;
++  });
++
++  if (
++    normalized[0]?.mode !== StopTimeMode.TIMEPOINT ||
++    normalized.at(-1)?.mode !== StopTimeMode.TIMEPOINT
++  ) {
++    throw new TripScheduleError(
++      "始発停留所と終着停留所は時刻指定にしてください",
++    );
++  }
++
++  const timepointIndexes = normalized
++    .map((item, index) =>
++      item.mode === StopTimeMode.TIMEPOINT
++        ? index
++        : -1,
++    )
++    .filter((index) => index >= 0);
++
++  for (
++    let anchorIndex = 0;
++    anchorIndex < timepointIndexes.length - 1;
++    anchorIndex += 1
++  ) {
++    const fromIndex = timepointIndexes[anchorIndex];
++    const toIndex = timepointIndexes[anchorIndex + 1];
++    const from = normalized[fromIndex];
++    const to = normalized[toIndex];
++
++    if (
++      from.departureSeconds === null ||
++      to.arrivalSeconds === null
++    ) {
++      throw new TripScheduleError(
++        "時刻指定停留所の時刻が不足しています",
++      );
++    }
++
++    if (from.departureSeconds > to.arrivalSeconds) {
++      throw new TripScheduleError(
++        `停留所「${from.stopName}」から「${to.stopName}」までの時刻順序が逆転しています`,
++      );
++    }
++
++    const elapsed =
++      to.arrivalSeconds - from.departureSeconds;
++    const distance =
++      to.cumulativeDistanceMeters -
++      from.cumulativeDistanceMeters;
++    const indexDistance = toIndex - fromIndex;
++
++    for (
++      let index = fromIndex + 1;
++      index < toIndex;
++      index += 1
++    ) {
++      const item = normalized[index];
++
++      if (item.mode === StopTimeMode.SKIPPED) {
++        continue;
++      }
++
++      const ratio =
++        distance > 0
++          ? (item.cumulativeDistanceMeters -
++              from.cumulativeDistanceMeters) /
++            distance
++          : (index - fromIndex) / indexDistance;
++      const interpolated = Math.round(
++        from.departureSeconds + elapsed * ratio,
++      );
++
++      item.arrivalSeconds = interpolated;
++      item.departureSeconds = interpolated;
++    }
++  }
++
++  let previousDeparture = -1;
++
++  for (const item of normalized) {
++    if (item.mode === StopTimeMode.SKIPPED) {
++      continue;
++    }
++
++    if (
++      item.arrivalSeconds === null ||
++      item.departureSeconds === null
++    ) {
++      throw new TripScheduleError(
++        `停留所「${item.stopName}」を補間できませんでした`,
++      );
++    }
++
++    if (item.arrivalSeconds < previousDeparture) {
++      throw new TripScheduleError(
++        `停留所「${item.stopName}」で時刻が逆転しています`,
++      );
++    }
++
++    previousDeparture = item.departureSeconds;
++  }
++
++  return {
++    route: {
++      id: route.id,
++      name: route.name,
++      version: route.version,
++    },
++    stopTimes: normalized,
++  };
++}
+diff --git a/src/app/api/admin/routes/[id]/route.ts b/src/app/api/admin/routes/[id]/route.ts
+--- a/src/app/api/admin/routes/[id]/route.ts
++++ b/src/app/api/admin/routes/[id]/route.ts
+@@ -608,4 +608,18 @@
+   const current = currentRoute as RouteDetailRecord;
++  const [activeTripCount, totalTripCount] = await Promise.all([
++    db.trip.count({
++      where: {
++        routeId: id,
++        isActive: true,
++        archivedAt: null,
++      },
++    }),
++    db.trip.count({
++      where: {
++        routeId: id,
++      },
++    }),
++  ]);
+ 
+   if (body.action === "archive") {
+     if (
+@@ -617,5 +631,12 @@
+         409,
+       );
+     }
++
++    if (activeTripCount > 0) {
++      return jsonError(
++        "運行中の便で使用している経路はアーカイブできません",
++        409,
++      );
++    }
+ 
+     const archivedAt = new Date();
+@@ -690,4 +711,11 @@
+     );
+   }
+ 
++  if (totalTripCount > 0) {
++    return jsonError(
++      "便で使用している経路は編集できません。新しいバージョンの経路を作成してください",
++      409,
++    );
++  }
++
+   const name =
+diff --git a/src/app/api/admin/service-calendars/[id]/route.ts b/src/app/api/admin/service-calendars/[id]/route.ts
+--- a/src/app/api/admin/service-calendars/[id]/route.ts
++++ b/src/app/api/admin/service-calendars/[id]/route.ts
+@@ -142,4 +142,19 @@
+     (body as { isActive?: unknown }).isActive === false &&
+     Object.keys(body).length === 1
+   ) {
++    const activeTripCount = await db.trip.count({
++      where: {
++        serviceCalendarId: id,
++        isActive: true,
++        archivedAt: null,
++      },
++    });
++
++    if (activeTripCount > 0) {
++      return jsonError(
++        "運行中の便で使用しているカレンダーはアーカイブできません",
++        409,
++      );
++    }
++
+     const archived = await db.$transaction(async (transaction) => {

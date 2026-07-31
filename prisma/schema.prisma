@@ -25,6 +25,13 @@ enum ServiceDayType {
   NO_SERVICE
 }
 
+enum StopTimeMode {
+  TIMEPOINT
+  INTERPOLATED
+  PASS
+  SKIPPED
+}
+
 model User {
   id                 String    @id @default(cuid())
   loginId            String    @unique @map("login_id")
@@ -50,6 +57,9 @@ model User {
 
   serviceCalendarsCreated ServiceCalendar[] @relation("ServiceCalendarCreatedBy")
   serviceCalendarsUpdated ServiceCalendar[] @relation("ServiceCalendarUpdatedBy")
+
+  tripsCreated Trip[] @relation("TripCreatedBy")
+  tripsUpdated Trip[] @relation("TripUpdatedBy")
 
   @@map("users")
 }
@@ -104,6 +114,7 @@ model Stop {
 
   routePoints        RoutePoint[]
   routeSegmentPoints RouteSegmentPoint[]
+  tripStopTimes      TripStopTime[]
 
   @@index([name])
   @@index([isActive, archivedAt])
@@ -126,6 +137,7 @@ model Route {
 
   points      RoutePoint[]
   segmentUses RouteSegmentUse[]
+  trips       Trip[]
 
   @@unique([name, version])
   @@index([isActive, archivedAt])
@@ -145,6 +157,8 @@ model RoutePoint {
 
   route Route @relation(fields: [routeId], references: [id], onDelete: Restrict, onUpdate: Cascade)
   stop  Stop? @relation(fields: [stopId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+
+  tripStopTimes TripStopTime[]
 
   @@unique([routeId, sequence])
   @@index([stopId])
@@ -235,6 +249,7 @@ model ServiceCalendar {
   updatedBy User @relation("ServiceCalendarUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Cascade)
 
   exceptions ServiceCalendarException[]
+  trips      Trip[]
 
   @@index([name])
   @@index([validFrom, validTo])
@@ -256,4 +271,56 @@ model ServiceCalendarException {
   @@unique([serviceCalendarId, date])
   @@index([date])
   @@map("service_calendar_exceptions")
+}
+
+model Trip {
+  id                String         @id @default(cuid())
+  name              String
+  code              String
+  routeId           String         @map("route_id")
+  serviceCalendarId String         @map("service_calendar_id")
+  serviceDayType    ServiceDayType @map("service_day_type")
+  isActive          Boolean        @default(true) @map("is_active")
+  archivedAt        DateTime?      @map("archived_at")
+  createdAt         DateTime       @default(now()) @map("created_at")
+  updatedAt         DateTime       @updatedAt @map("updated_at")
+  createdById       String         @map("created_by_id")
+  updatedById       String         @map("updated_by_id")
+
+  route           Route           @relation(fields: [routeId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  serviceCalendar ServiceCalendar @relation(fields: [serviceCalendarId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  createdBy       User            @relation("TripCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  updatedBy       User            @relation("TripUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Cascade)
+
+  stopTimes TripStopTime[]
+
+  @@unique([serviceCalendarId, serviceDayType, code])
+  @@index([routeId])
+  @@index([serviceCalendarId, serviceDayType])
+  @@index([isActive, archivedAt])
+  @@map("trips")
+}
+
+model TripStopTime {
+  id                       String       @id @default(cuid())
+  tripId                   String       @map("trip_id")
+  routePointId             String       @map("route_point_id")
+  sequence                 Int
+  stopId                   String       @map("stop_id")
+  mode                     StopTimeMode
+  arrivalSeconds           Int?         @map("arrival_seconds")
+  departureSeconds         Int?         @map("departure_seconds")
+  cumulativeDistanceMeters Int          @map("cumulative_distance_meters")
+  createdAt                DateTime     @default(now()) @map("created_at")
+  updatedAt                DateTime     @updatedAt @map("updated_at")
+
+  trip       Trip       @relation(fields: [tripId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  routePoint RoutePoint @relation(fields: [routePointId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  stop       Stop       @relation(fields: [stopId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+
+  @@unique([tripId, sequence])
+  @@unique([tripId, routePointId])
+  @@index([routePointId])
+  @@index([stopId])
+  @@map("trip_stop_times")
 }

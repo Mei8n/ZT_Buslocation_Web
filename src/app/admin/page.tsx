@@ -54,6 +54,18 @@ const adminMenus = [
       "指定日の運行区分判定",
     ],
   },
+  {
+    href: "/admin/trips",
+    number: "05",
+    title: "便・停留所時刻管理",
+    description:
+      "完成経路と運行日区分を選び、停留所ごとの時刻と経路距離による補間結果を管理します。",
+    features: [
+      "停留所ごとの到着・発車時刻",
+      "経路距離による時刻補間",
+      "通過・運行対象外の設定",
+    ],
+  },
 ] as const;
 
 export default async function AdminPage() {
@@ -98,10 +110,10 @@ export default async function AdminPage() {
             <p className={styles.sectionLabel}>
               MASTER DATA
             </p>
-            <h2>基礎マスターと運行日</h2>
+            <h2>基礎マスターから便・時刻表まで</h2>
             <p>
-              停留所と経路を整備し、便・時刻表から参照する
-              運行日区分を設定します。
+              停留所と経路、運行日区分を整備し、停留所単位の
+              時刻を持つ便を作成します。
             </p>
           </div>
 
@@ -130,6 +142,13 @@ export default async function AdminPage() {
             <li>
               <span>4</span>
               運行日を設定
+            </li>
+            <li aria-hidden="true" className={styles.arrow}>
+              →
+            </li>
+            <li>
+              <span>5</span>
+              便・時刻表を作成
             </li>
           </ol>
         </section>
@@ -170,8 +189,8 @@ export default async function AdminPage() {
           <div>
             <h2>管理機能の追加方針</h2>
             <p>
-              便・時刻表、車両、運用、投稿承認などの管理機能も、
-              実装後にこの画面へ順次追加します。
+              車両、運用、投稿承認などの管理機能も、実装後に
+              この画面へ順次追加します。
             </p>
           </div>
         </section>

@@ -142,6 +142,21 @@ export async function PATCH(
     (body as { isActive?: unknown }).isActive === false &&
     Object.keys(body).length === 1
   ) {
+    const activeTripCount = await db.trip.count({
+      where: {
+        serviceCalendarId: id,
+        isActive: true,
+        archivedAt: null,
+      },
+    });
+
+    if (activeTripCount > 0) {
+      return jsonError(
+        "運行中の便で使用しているカレンダーはアーカイブできません",
+        409,
+      );
+    }
+
     const archived = await db.$transaction(async (transaction) => {
       const current = await transaction.serviceCalendar.findUnique({
         where: { id },

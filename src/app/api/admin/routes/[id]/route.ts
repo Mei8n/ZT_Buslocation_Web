@@ -606,6 +606,20 @@ export async function PATCH(
   }
 
   const current = currentRoute as RouteDetailRecord;
+  const [activeTripCount, totalTripCount] = await Promise.all([
+    db.trip.count({
+      where: {
+        routeId: id,
+        isActive: true,
+        archivedAt: null,
+      },
+    }),
+    db.trip.count({
+      where: {
+        routeId: id,
+      },
+    }),
+  ]);
 
   if (body.action === "archive") {
     if (
@@ -614,6 +628,13 @@ export async function PATCH(
     ) {
       return jsonError(
         "この経路は既にアーカイブされています",
+        409,
+      );
+    }
+
+    if (activeTripCount > 0) {
+      return jsonError(
+        "運行中の便で使用している経路はアーカイブできません",
         409,
       );
     }
@@ -690,6 +711,13 @@ export async function PATCH(
   if (current.segmentUses.length === 0) {
     return jsonError(
       "直接入力方式の経路はこの画面では編集できません",
+      409,
+    );
+  }
+
+  if (totalTripCount > 0) {
+    return jsonError(
+      "便で使用している経路は編集できません。新しいバージョンの経路を作成してください",
       409,
     );
   }
